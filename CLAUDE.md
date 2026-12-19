@@ -11,7 +11,7 @@ Local path: `C:\ccode\git-repos\barcode-auto`
 - Dark theme: background `#2D2D2D`, surface cards slightly lighter
 - Gold accent: `#FFD700` — used for active states, highlights, buttons, progress indicators
 - Font: Inter
-- Privacy badge: green border, shield icon, "All processing happens in your browser"
+- Privacy badge: green border, shield icon, "Your spreadsheet stays on your computer. We never see it or store it."
 - All buttons must be visually obvious — gold border or gold background, with hover states. No unstyled text-only CTAs.
 
 ## Architecture
@@ -21,11 +21,11 @@ Local path: `C:\ccode\git-repos\barcode-auto`
 - Spreadsheet parsing: SheetJS (xlsx)
 - Barcode rendering: JsBarcode (EAN-13, Code 128, UPC-A, Code 39). Linear only — there is no QR support and no QR library
 - PDF generation: jsPDF
-- 100% client-side — zero server calls, zero data uploads. This is a hard rule. Never add fetch/API calls to external services.
+- Client-side only: spreadsheets are read and labels are made in the browser. The one outside call is anonymous step tracking (PostHog, `src/utils/analytics.js`). Never add any other fetch/API calls to external services.
 
 ## Hard Rules
 
-1. **No server calls.** All processing is browser-only. Never introduce backend dependencies, API calls, or external data transmission. The privacy promise ("No data uploaded to servers") is a core trust feature.
+1. **No spreadsheet data leaves the browser; anonymous step tracking only.** All processing is browser-only. Never introduce backend dependencies or API calls. Tracking may send only the events and properties listed in `ALLOWED` in `src/utils/analytics.js`: never file names, column names, barcode values or cell contents, and no screen recording. The privacy promise ("Your spreadsheet stays on your computer") is a core trust feature.
 2. **No git push to main.** Always work on feature branches. Branch naming: `feature/<name>` or `fix/<name>`.
 3. **No package installs without asking.** Don't add new npm dependencies unless the task explicitly requires it and there's no way to achieve it with existing deps.
 4. **No Vercel CLI.** This app deploys via GitHub Pages, not Vercel.
@@ -71,5 +71,5 @@ barcode-auto/
 - [ ] No duplicate barcodes in output
 - [ ] All buttons across all steps are visually highlighted (gold border/bg + hover)
 - [ ] Free tier label counter still works
-- [ ] "All processing in browser" remains true — no network requests added
+- [ ] No spreadsheet data in any network request — only the allowed tracking events
 - [ ] Dark/gold aesthetic is consistent, no style regressions

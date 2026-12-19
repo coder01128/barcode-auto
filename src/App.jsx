@@ -12,6 +12,7 @@ import * as XLSX from 'xlsx'
 import { generateLabelPdf } from './utils/pdfGenerator'
 import { validateBarcodeData } from './utils/barcodeValidator'
 import { decodeFileBuffer } from './utils/decodeFileBuffer'
+import { track, countRange } from './utils/analytics'
 
 async function loadSampleCSV(filename) {
   const res = await fetch(`${import.meta.env.BASE_URL}samples/${filename}`)
@@ -65,7 +66,10 @@ export default function App() {
 
   const handleSplashDismiss = useCallback(() => setShowSplash(false), [])
 
-  const handleChooseGenerator = useCallback(() => setAppMode('generator'), [])
+  const handleChooseGenerator = useCallback(() => {
+    track('path_chosen', { path: 'needs barcodes' })
+    setAppMode('generator')
+  }, [])
 
   const resetValidation = useCallback(() => {
     setPendingValidation(null)
@@ -75,6 +79,7 @@ export default function App() {
   }, [])
 
   const handleChooseWizard = useCallback(() => {
+    track('path_chosen', { path: 'has barcodes' })
     setFromGenerator(false)
     setStep(0)
     setParsedData(null)
@@ -87,6 +92,7 @@ export default function App() {
     setLoadingSample('need')
     try {
       const data = await loadSampleCSV('sample-need-barcodes.csv')
+      track('sample_loaded', { path: 'needs barcodes' })
       setGeneratorInitialData(data)
       setAppMode('generator')
     } catch (err) {
@@ -99,6 +105,7 @@ export default function App() {
     setLoadingSample('have')
     try {
       const data = await loadSampleCSV('sample-have-barcodes.csv')
+      track('sample_loaded', { path: 'has barcodes' })
       setFromGenerator(false)
       resetValidation()
       setParsedData(data)
@@ -131,6 +138,11 @@ export default function App() {
 
     const values = (parsedData?.rows ?? []).map((r) => String(r[cols.barcodeCol] ?? ''))
     const result = validateBarcodeData(values, cols.barcodeType)
+    track('columns_chosen', { format: cols.barcodeType, columns: cols.selectedCols.length })
+    track('barcode_check', {
+      format: cols.barcodeType,
+      result: result.blocked.length > 0 ? 'errors' : result.warned.length > 0 ? 'warnings' : 'clean',
+    })
 
     // Clean data never sees the gate
     if (result.blocked.length === 0 && result.warned.length === 0) {
@@ -141,6 +153,10 @@ export default function App() {
   }, [parsedData])
 
   const handleGateProceed = useCallback(({ excluded, fixes }) => {
+    track('barcode_problems_resolved', {
+      rows_excluded: countRange(excluded.length),
+      rows_fixed: countRange(Object.keys(fixes).length),
+    })
     setExcludedRows(excluded)
     setBarcodeFixes(fixes)
     setPendingValidation(null)
@@ -150,11 +166,13 @@ export default function App() {
   const handleGateCancel = useCallback(() => setPendingValidation(null), [])
 
   const handleDimensions = useCallback((dims) => {
+    track('label_size_chosen', { width_mm: dims.width, height_mm: dims.height })
     setConfig((prev) => ({ ...prev, dimensions: dims }))
     setStep(3)
   }, [])
 
   const handleLayout = useCallback((layout) => {
+    track('layout_chosen')
     setConfig((prev) => ({ ...prev, layout }))
     setStep(4)
   }, [])
@@ -171,6 +189,13 @@ export default function App() {
     })
     return out
   }, [parsedData, excludedRows, barcodeFixes, config.barcodeCol])
+
+  const rowCount = effectiveRows.length
+  const excludedCount = excludedRows.length
+  const hasQty = config.qtyCol && config.useQty
+  const totalLabels = hasQty
+    ? effectiveRows.reduce((sum, r) => sum + (parseInt(r[config.qtyCol], 10) || 1), 0)
+    : rowCount
 
   const handleGenerate = useCallback(() => {
     setGenerating(true)
@@ -192,11 +217,13 @@ export default function App() {
         if (!proceed) { setGenerating(false); return }
       }
       doc.save(`barcode-labels-${Date.now()}.pdf`)
+      track('pdf_downloaded', { labels: countRange(totalLabels), format: config.barcodeType })
     } catch (err) {
+      track('pdf_failed')
       alert('Error generating PDF: ' + err.message)
     }
     setGenerating(false)
-  }, [effectiveRows, config])
+  }, [effectiveRows, config, totalLabels])
 
   const handleBack = useCallback(() => {
     if (step === 0 || (fromGenerator && step === 1)) {
@@ -221,13 +248,6 @@ export default function App() {
     setFromGenerator(false)
     setGeneratorInitialData(null)
   }, [resetValidation])
-
-  const rowCount = effectiveRows.length
-  const excludedCount = excludedRows.length
-  const hasQty = config.qtyCol && config.useQty
-  const totalLabels = hasQty
-    ? effectiveRows.reduce((sum, r) => sum + (parseInt(r[config.qtyCol], 10) || 1), 0)
-    : rowCount
 
   return (
     <div className="min-h-screen bg-[#FAFAFA] dark:bg-[#111111] transition-colors">
@@ -335,6 +355,7 @@ export default function App() {
                 <ColumnSelector
                   headers={parsedData.headers}
                   rows={parsedData.rows}
+                  generated={parsedData.generated}
                   onConfirm={handleColumns}
                   onBack={handleBack}
                 />
@@ -410,7 +431,10 @@ export default function App() {
                       </button>
                     ) : (
                       <button
-                        onClick={() => setVerified(true)}
+                        onClick={() => {
+                          track('label_verified')
+                          setVerified(true)
+                        }}
                         disabled={rowCount === 0}
                         className={`px-8 py-2 rounded-lg font-semibold transition-all duration-200 ${
                           rowCount === 0

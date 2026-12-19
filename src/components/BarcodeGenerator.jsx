@@ -4,9 +4,11 @@ import { BARCODE_TYPES } from '../utils/barcodeUtils'
 import { generateAllBarcodes } from '../utils/barcodeGenerator'
 import { findDuplicateGroups } from '../utils/barcodeValidator'
 import { decodeFileBuffer } from '../utils/decodeFileBuffer'
+import { track, fileType, countRange } from '../utils/analytics'
 import DuplicateSourceGate from './DuplicateSourceGate'
 
 const GEN_STEPS = ['Upload', 'Configure', 'Preview']
+const PATH = 'needs barcodes'
 
 export default function BarcodeGenerator({ onHandoff, onBack, initialData }) {
   const [genStep, setGenStep] = useState(initialData ? 1 : 0)
@@ -36,12 +38,18 @@ export default function BarcodeGenerator({ onHandoff, onBack, initialData }) {
         // raw:false forces formatted text so leading zeros, scientific-notation
         // strings and long numerics survive as literal strings
         const json = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false })
-        if (!json?.length) { alert('No data found in file'); return }
+        if (!json?.length) {
+          track('file_rejected', { path: PATH, file_type: fileType(file), reason: 'empty' })
+          alert('No data found in file')
+          return
+        }
         const headers = Object.keys(json[0])
         setParsedData({ headers, rows: json })
         setSkuCol(headers[0])
         setGenStep(1)
+        track('file_loaded', { path: PATH, file_type: fileType(file), rows: countRange(json.length), columns: headers.length })
       } catch (err) {
+        track('file_rejected', { path: PATH, file_type: fileType(file), reason: 'unreadable' })
         alert('Could not parse file: ' + err.message)
       }
     }
@@ -61,6 +69,7 @@ export default function BarcodeGenerator({ onHandoff, onBack, initialData }) {
     const sourceRows = parsedData.rows.filter((_, i) => !drop.has(i))
     setEnrichedRows(generateAllBarcodes(sourceRows, skuCol, format))
     setGenStep(2)
+    track('barcodes_generated', { format, rows: countRange(sourceRows.length), duplicates_found: duplicateGroups !== null || skip.length > 0 })
   }
 
   function handleGenerate() {
@@ -112,6 +121,7 @@ export default function BarcodeGenerator({ onHandoff, onBack, initialData }) {
     a.click()
     document.body.removeChild(a)
     URL.revokeObjectURL(url)
+    track('barcode_sheet_downloaded')
   }
 
   function handleHandoff() {
@@ -119,6 +129,7 @@ export default function BarcodeGenerator({ onHandoff, onBack, initialData }) {
     onHandoff({
       headers: [...parsedData.headers, 'GENERATED_BARCODE'],
       rows: enrichedRows,
+      generated: { barcodeCol: 'GENERATED_BARCODE', barcodeType: format },
     })
   }
 
