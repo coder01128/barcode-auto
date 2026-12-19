@@ -1,15 +1,19 @@
 import { useState, useEffect } from 'react'
 import { BARCODE_TYPES } from '../utils/barcodeUtils'
+import { detectBarcodeColumn } from '../utils/detectBarcodeColumn'
 
 const QTY_NAMES = ['qty', 'quantity']
 
-export default function ColumnSelector({ headers, rows, onConfirm, onBack }) {
+/* generated: { barcodeCol, barcodeType } when the app made the barcodes itself.
+   The column and format are already known then, so neither question is shown. */
+export default function ColumnSelector({ headers, rows, generated, onConfirm, onBack }) {
   const [selected, setSelected] = useState({})
   const [barcodeCol, setBarcodeCol] = useState('')
   const [barcodeType, setBarcodeType] = useState('ean13')
   const [columnStyles, setColumnStyles] = useState({})
   const [useQty, setUseQty] = useState(true)
   const [loadedDefaults, setLoadedDefaults] = useState(false)
+  const [pickingBarcodeCol, setPickingBarcodeCol] = useState(false)
 
   const COL_SAVE_KEY = 'barcodeAuto_columns'
 
@@ -22,6 +26,7 @@ export default function ColumnSelector({ headers, rows, onConfirm, onBack }) {
       const init = {}
       headers.forEach((h) => { init[h] = false })
 
+      let savedBarcodeCol = null
       const saved = localStorage.getItem(COL_SAVE_KEY)
       if (saved) {
         try {
@@ -31,25 +36,24 @@ export default function ColumnSelector({ headers, rows, onConfirm, onBack }) {
               if (headers.includes(h)) init[h] = true
             })
           }
-          if (parsed.barcodeCol && headers.includes(parsed.barcodeCol)) {
-            setBarcodeCol(parsed.barcodeCol)
-          } else {
-            setBarcodeCol(headers.find((h) => !isImageCol(h)) || headers[0])
-          }
-          if (parsed.barcodeType) setBarcodeType(parsed.barcodeType)
+          if (headers.includes(parsed.barcodeCol)) savedBarcodeCol = parsed.barcodeCol
+          if (parsed.barcodeType && !generated) setBarcodeType(parsed.barcodeType)
           if (typeof parsed.useQty === 'boolean') setUseQty(parsed.useQty)
           setLoadedDefaults(true)
-        } catch { setBarcodeCol(headers.find((h) => !isImageCol(h)) || headers[0]) }
-      } else {
-        setBarcodeCol(headers.find((h) => !isImageCol(h)) || headers[0])
+        } catch { /* unreadable saved settings are ignored */ }
       }
+
+      const col = generated?.barcodeCol ?? savedBarcodeCol ?? detectBarcodeColumn(headers, rows) ?? ''
+      setBarcodeCol(col)
+      setPickingBarcodeCol(col === '')
+      if (generated) setBarcodeType(generated.barcodeType)
 
       setSelected(init)
     }
-  }, [headers, rows])
+  }, [headers, rows, generated])
 
   function saveDefaults() {
-    const cols = headers.filter((h) => selected[h])
+    const cols = headers.filter((h) => selected[h] && h !== barcodeCol)
     localStorage.setItem(COL_SAVE_KEY, JSON.stringify({
       selectedColumns: cols,
       barcodeCol,
@@ -71,7 +75,10 @@ export default function ColumnSelector({ headers, rows, onConfirm, onBack }) {
 
   const visibleHeaders = headers.filter((h) => !isImageCol(h))
 
-  const selectedCount = Object.values(selected).filter(Boolean).length
+  // The barcode always prints, so it is not offered as an item detail
+  const detailHeaders = visibleHeaders.filter((h) => h !== barcodeCol)
+  const detailCount = detailHeaders.filter((h) => selected[h]).length
+  const canContinue = detailCount > 0 && barcodeCol !== ''
 
   return (
     <div className="space-y-6">
@@ -83,7 +90,7 @@ export default function ColumnSelector({ headers, rows, onConfirm, onBack }) {
           <p className="text-xs text-accent mb-3 font-medium">Your last settings have been loaded. Click any column to change.</p>
         )}
         <div className="flex flex-wrap gap-2">
-          {visibleHeaders.map((h) => (
+          {detailHeaders.map((h) => (
             <button
               key={h}
               onClick={() => toggleColumn(h)}
@@ -97,31 +104,51 @@ export default function ColumnSelector({ headers, rows, onConfirm, onBack }) {
         </div>
       </div>
 
-      <div className="bg-white dark:bg-neutral-800 rounded-lg shadow-sm border border-neutral-200 dark:border-neutral-700 p-4">
-        <h3 className="font-semibold mb-3 dark:text-[#E8E8E8]">Which column has the barcode number?</h3>
-        <select
-          value={barcodeCol}
-          onChange={(e) => setBarcodeCol(e.target.value)}
-          className="w-full p-2 border rounded-lg text-sm dark:bg-neutral-700 dark:border-neutral-600 dark:text-neutral-200"
-        >
-          {visibleHeaders.filter((h) => selected[h]).map((h) => (
-            <option key={h} value={h}>{h}</option>
-          ))}
-        </select>
-      </div>
+      {!generated && (
+        <div className="bg-white dark:bg-neutral-800 rounded-lg shadow-sm border border-neutral-200 dark:border-neutral-700 p-4">
+          {pickingBarcodeCol ? (
+            <>
+              <label htmlFor="barcode-col" className="block font-semibold mb-3 dark:text-[#E8E8E8]">Which column has the barcode number?</label>
+              <select
+                id="barcode-col"
+                value={barcodeCol}
+                onChange={(e) => setBarcodeCol(e.target.value)}
+                className="w-full p-2 border rounded-lg text-sm dark:bg-neutral-700 dark:border-neutral-600 dark:text-neutral-200"
+              >
+                <option value="" disabled>Choose a column</option>
+                {[...visibleHeaders].sort((a, b) => a.localeCompare(b)).map((h) => (
+                  <option key={h} value={h}>{h}</option>
+                ))}
+              </select>
+            </>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-3 text-sm dark:text-neutral-200">
+              <span>Barcode numbers: <strong>{barcodeCol}</strong> column</span>
+              <button
+                onClick={() => setPickingBarcodeCol(true)}
+                className="px-3 py-1 rounded-lg border-2 border-[#FFD700] text-[13px] font-semibold text-[#7A6200] dark:text-[#FFD700] hover:bg-[#FFD700] hover:text-[#2D2D2D] dark:hover:text-[#2D2D2D] transition-all duration-200 active:scale-[0.97]"
+              >
+                Change
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
-      <div className="bg-white dark:bg-neutral-800 rounded-lg shadow-sm border border-neutral-200 dark:border-neutral-700 p-4">
-        <h3 className="font-semibold mb-3 dark:text-[#E8E8E8]">Barcode format</h3>
-        <select
-          value={barcodeType}
-          onChange={(e) => setBarcodeType(e.target.value)}
-          className="w-full p-2 border rounded-lg text-sm dark:bg-neutral-700 dark:border-neutral-600 dark:text-neutral-200"
-        >
-          {BARCODE_TYPES.map((bt) => (
-            <option key={bt.id} value={bt.id}>{bt.name}</option>
-          ))}
-        </select>
-      </div>
+      {!generated && (
+        <div className="bg-white dark:bg-neutral-800 rounded-lg shadow-sm border border-neutral-200 dark:border-neutral-700 p-4">
+          <h3 className="font-semibold mb-3 dark:text-[#E8E8E8]">Barcode format</h3>
+          <select
+            value={barcodeType}
+            onChange={(e) => setBarcodeType(e.target.value)}
+            className="w-full p-2 border rounded-lg text-sm dark:bg-neutral-700 dark:border-neutral-600 dark:text-neutral-200"
+          >
+            {BARCODE_TYPES.map((bt) => (
+              <option key={bt.id} value={bt.id}>{bt.name}</option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {qtyCol && (
         <div className="bg-orange-50 dark:bg-orange-900/10 rounded-lg border border-l-4 border-l-accent p-4">
@@ -142,12 +169,12 @@ export default function ColumnSelector({ headers, rows, onConfirm, onBack }) {
         </div>
       )}
 
-      {selectedCount > 0 && (
+      {detailCount > 0 && (
         <div className="bg-white dark:bg-neutral-800 rounded-lg shadow-sm border border-neutral-200 dark:border-neutral-700 p-4">
           <h3 className="font-semibold mb-3 dark:text-[#E8E8E8]">Text style (optional)</h3>
           <p className="text-xs text-neutral-500 dark:text-neutral-400 mb-2">Make a column bold or large (e.g. price)</p>
           <div className="space-y-2">
-            {visibleHeaders.filter((h) => selected[h] && h !== barcodeCol).map((h) => (
+            {detailHeaders.filter((h) => selected[h]).map((h) => (
               <div key={h} className="flex items-center justify-between text-sm">
                 <span>{h}</span>
                 <div className="flex gap-2">
@@ -178,13 +205,13 @@ export default function ColumnSelector({ headers, rows, onConfirm, onBack }) {
             Back
           </button>
           <button
-            onClick={() => onConfirm({ selectedCols: headers.filter((h) => selected[h]), barcodeCol, barcodeType, columnStyles, qtyCol: useQty ? qtyCol : null, useQty })}
-            disabled={selectedCount < 2}
+            onClick={() => onConfirm({ selectedCols: headers.filter((h) => h === barcodeCol || selected[h]), barcodeCol, barcodeType, columnStyles, qtyCol: useQty ? qtyCol : null, useQty })}
+            disabled={!canContinue}
             className={`px-6 py-2 rounded-lg font-medium transition-colors ${
-              selectedCount < 2 ? 'bg-neutral-300 dark:bg-neutral-600 text-neutral-500 dark:text-neutral-400 cursor-not-allowed' : 'bg-accent text-white hover:bg-[#d96c1e] hover:shadow-md active:scale-[0.97]'
+              !canContinue ? 'bg-neutral-300 dark:bg-neutral-600 text-neutral-500 dark:text-neutral-400 cursor-not-allowed' : 'bg-accent text-white hover:bg-[#d96c1e] hover:shadow-md active:scale-[0.97]'
             }`}
           >
-            Next: Set label size ({selectedCount} columns)
+            Next: Set label size ({detailCount} {detailCount === 1 ? 'detail' : 'details'})
           </button>
         </div>
       </div>

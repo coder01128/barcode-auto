@@ -1,6 +1,9 @@
 import { useState, useRef } from 'react'
 import * as XLSX from 'xlsx'
 import { decodeFileBuffer } from '../utils/decodeFileBuffer'
+import { track, fileType, countRange } from '../utils/analytics'
+
+const PATH = 'has barcodes'
 
 export default function FileUpload({ onParsed }) {
   const [dragOver, setDragOver] = useState(false)
@@ -23,13 +26,16 @@ export default function FileUpload({ onParsed }) {
         // strings and long numerics survive as literal strings
         const json = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false })
         if (!json || json.length === 0) {
+          track('file_rejected', { path: PATH, file_type: fileType(file), reason: 'empty' })
           alert('No data found in file')
           return
         }
         const headers = Object.keys(json[0])
         setParsedData({ headers, rows: json })
         setPreview(json.slice(0, 5))
+        track('file_loaded', { path: PATH, file_type: fileType(file), rows: countRange(json.length), columns: headers.length })
       } catch (err) {
+        track('file_rejected', { path: PATH, file_type: fileType(file), reason: 'unreadable' })
         alert('Could not parse file: ' + err.message)
       }
     }
@@ -108,7 +114,7 @@ export default function FileUpload({ onParsed }) {
         <svg fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5 shrink-0">
           <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z" />
         </svg>
-        <span className="font-medium">All processing happens in your browser. No data uploaded to servers.</span>
+        <span className="font-medium">Your spreadsheet stays on your computer. We never see it or store it.</span>
       </div>
 
       {/* Preview section */}

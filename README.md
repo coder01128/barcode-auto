@@ -1,6 +1,6 @@
 # BarcodeAuto
 
-Convert spreadsheet stock lists into print-ready thermal barcode label PDFs. Upload a `.csv` or `.xlsx`, map columns to barcode fields, set label dimensions for your printer, and download a PDF — all in the browser. Nothing is uploaded to a server.
+Convert spreadsheet stock lists into print-ready thermal barcode label PDFs. Upload a `.csv` or `.xlsx`, map columns to barcode fields, set label dimensions for your printer, and download a PDF — all in the browser. Your spreadsheet stays on your computer.
 
 **Live:** [barcode-auto.vercel.app](https://barcode-auto.vercel.app/)
 
@@ -20,7 +20,7 @@ Built for a fashion retail business that was running a 30-minute Bartender / Lib
 
 ## Architecture
 
-React + Vite single-page app. Everything runs client-side — no server calls, no data uploads. The privacy promise is a hard rule, not a convenience.
+React + Vite single-page app. Spreadsheets are read and labels are made in the browser, and no spreadsheet data leaves it. The live site sends anonymous step tracking only (PostHog, `src/utils/analytics.js`): which steps are used and rough totals, with no file names, column names or contents. Visitors can turn it off on the page. The privacy promise is a hard rule, not a convenience.
 
 Key libraries: SheetJS (spreadsheet parsing), JsBarcode (barcode rendering), jsPDF (PDF output).
 
