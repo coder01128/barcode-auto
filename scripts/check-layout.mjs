@@ -6,8 +6,10 @@
 
 import { jsPDF } from 'jspdf'
 import { generateLayouts, layoutLabel } from '../src/utils/layoutEngine.js'
+import { A4, SHEET_PRESETS, sheetProblem, sheetsNeeded, stickerPosition, stickersPerSheet } from '../src/utils/labelSheet.js'
 
-const SIZES = [[40, 30], [50, 25], [50, 30], [60, 40], [100, 150], [100, 70]]
+const ROLL_SIZES = [[40, 30], [50, 25], [50, 30], [60, 40], [100, 150], [100, 70]]
+const SIZES = [...ROLL_SIZES, ...SHEET_PRESETS.map((p) => [p.label.width, p.label.height])]
 const FIELD_COUNTS = [3, 4, 5, 6, 8]
 const COLUMNS = ['PRODUCT NAME', 'SKU', 'SIZE', 'COLOUR', 'RETAIL PRICE', 'BRAND', 'SUPPLIER', 'BIN']
 const LONG_NAME = 'Ladies Slim Fit Stretch Denim Jacket Dark Blu'
@@ -101,6 +103,25 @@ for (const size of SIZES) {
       }
     }
   }
+}
+
+// A4 sheets: every sticker on the page, none overlapping
+for (const { label, sheet } of SHEET_PRESETS) {
+  const name = `A4 sheet ${sheet.columns}x${sheet.rows}`
+  const problem = sheetProblem(label, { ...sheet, startAt: 1 })
+  if (problem) failures.push(`${name}: ${problem}`)
+  const total = stickersPerSheet(sheet)
+  const spots = Array.from({ length: total }, (_, slot) => stickerPosition(label, sheet, slot))
+  spots.forEach((a, i) => {
+    if (a.x < 0 || a.y < 0 || a.x + label.width > A4.width + EPS || a.y + label.height > A4.height + EPS) failures.push(`${name}: sticker ${i + 1} is off the page`)
+    spots.slice(i + 1).forEach((b) => {
+      if (Math.abs(a.x - b.x) < label.width - EPS && Math.abs(a.y - b.y) < label.height - EPS) failures.push(`${name}: stickers overlap`)
+    })
+  })
+  const pages = [[1, total, 1], [1, total + 1, 2], [total, 1, 1], [total, 2, 2]]
+  pages.forEach(([startAt, count, want]) => {
+    if (sheetsNeeded({ ...sheet, startAt }, count) !== want) failures.push(`${name}: wrong page count from sticker ${startAt}`)
+  })
 }
 
 console.log(`Checked ${checked} layouts.`)

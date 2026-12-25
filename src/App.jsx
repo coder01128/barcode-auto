@@ -12,6 +12,7 @@ import UsageLimiter from './components/UsageLimiter'
 import * as XLSX from 'xlsx'
 import { countLabels, generateLabelPdf } from './utils/pdfGenerator'
 import { FREE_LIMIT, recordLabels, remainingLabels } from './utils/usageLimiter'
+import { sheetsNeeded } from './utils/labelSheet'
 import { validateBarcodeData } from './utils/barcodeValidator'
 import { decodeFileBuffer } from './utils/decodeFileBuffer'
 import { track, countRange } from './utils/analytics'
@@ -211,6 +212,8 @@ export default function App() {
   const isSample = Boolean(parsedData?.isSample)
   const labelsAllowed = isSample ? Infinity : labelsLeft
   const downloadCount = Math.min(totalLabels, labelsAllowed)
+  const sheet = config.dimensions?.sheet
+  const sheetCount = sheet ? sheetsNeeded(sheet, downloadCount) : 0
 
   const handleGenerate = useCallback(() => {
     // Another tab may have used labels since this page last checked
@@ -382,7 +385,7 @@ export default function App() {
                 />
               )}
               {step === 2 && (
-                <DimensionInput onConfirm={handleDimensions} onBack={handleBack} />
+                <DimensionInput initial={config.dimensions} onConfirm={handleDimensions} onBack={handleBack} />
               )}
               {step === 3 && (
                 <LayoutPicker
@@ -399,13 +402,22 @@ export default function App() {
               {step === 4 && (
                 <div className="space-y-6">
                   <h2 className="text-xl font-bold dark:text-[#E8E8E8]">
-                    {verified ? 'Generate your labels' : 'Check one label before printing the roll'}
+                    {verified ? 'Generate your labels' : `Check one label before printing ${sheet ? 'the sheets' : 'the roll'}`}
                   </h2>
                   <p className="text-sm text-neutral-600 dark:text-neutral-300">
                     This job has {hasQty ? `${totalLabels} labels from ${rowCount} rows` : `${rowCount} labels`}
                     {excludedCount > 0 && ` (${excludedCount} row${excludedCount === 1 ? '' : 's'} excluded)`}.
-                    {' '}PDF includes 1 blank calibration page for thermal printer alignment.
+                    {' '}{!sheet
+                      ? 'PDF includes 1 blank calibration page for thermal printer alignment.'
+                      : sheetCount > 0 && `Uses ${sheetCount} A4 sheet${sheetCount === 1 ? '' : 's'}${sheet.startAt > 1 ? `, starting at sticker ${sheet.startAt}` : ''}.`}
                   </p>
+
+                  {sheet && (
+                    <p className="text-sm font-semibold text-neutral-800 dark:text-neutral-100">
+                      Print at 100% or &quot;Actual size&quot;, not &quot;Fit to page&quot;, or the labels will miss the stickers.
+                      Print on plain paper first and hold it against a sticker sheet.
+                    </p>
+                  )}
 
                   <UsageLimiter jobLabels={totalLabels} remaining={labelsAllowed} />
 

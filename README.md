@@ -1,6 +1,6 @@
 # BarcodeAuto
 
-Convert spreadsheet stock lists into print-ready thermal barcode label PDFs. Upload a `.csv` or `.xlsx`, map columns to barcode fields, set label dimensions for your printer, and download a PDF — all in the browser. Your spreadsheet stays on your computer.
+Convert spreadsheet stock lists into print-ready thermal barcode label PDFs. Upload a `.csv` or `.xlsx`, map columns to barcode fields, set the size of your label roll or A4 sticker sheet, and download a PDF — all in the browser. Your spreadsheet stays on your computer.
 
 **Live:** [barcode-auto.vercel.app](https://barcode-auto.vercel.app/)
 

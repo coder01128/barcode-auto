@@ -21,6 +21,7 @@ Local path: `C:\ccode\git-repos\barcode-auto`
 - Spreadsheet parsing: SheetJS (xlsx)
 - Barcode rendering: JsBarcode (EAN-13, Code 128, UPC-A, Code 39). Linear only — there is no QR support and no QR library
 - PDF generation: jsPDF
+- Two print modes, chosen on the Dimensions step: label roll (one label per page, blank calibration page first) and A4 sticker sheet (many labels per page, optional start position, no calibration page). Sheet maths and presets live in `src/utils/labelSheet.js`
 - Client-side only: spreadsheets are read and labels are made in the browser. The one outside call is anonymous step tracking (PostHog, `src/utils/analytics.js`). Never add any other fetch/API calls to external services.
 
 ## Hard Rules
@@ -83,5 +84,6 @@ barcode-auto/
 - [ ] Free tier: a job bigger than what is left offers the first labels that fit; at zero only the PDF download is blocked
 - [ ] Unlock link: counter hidden and never blocked, still so after a refresh, code gone from the address bar; a wrong code does nothing
 - [ ] `npm run test:layout` passes
+- [ ] A4 sticker sheets: labels sit inside the stickers, the start position is respected, and roll PDFs are unchanged
 - [ ] No spreadsheet data in any network request — only the allowed tracking events
 - [ ] Dark/gold aesthetic is consistent, no style regressions

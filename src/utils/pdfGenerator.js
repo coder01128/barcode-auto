@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf'
 import { layoutLabel } from './layoutEngine'
 import { renderBarcode } from './barcodeRender'
+import { A4, stickerPosition, stickersPerSheet } from './labelSheet'
 
 function copiesOf(row, qtyCol, useQty) {
   return qtyCol && useQty ? Math.max(0, parseInt(row[qtyCol], 10) || 1) : 1
@@ -29,21 +30,22 @@ export function generateLabelPdf({ rows, layout, qtyCol, useQty, maxLabels = Inf
     throw new Error('The text does not fit this label. Go back and remove some fields.')
   }
 
-  const { width, height } = layout.dimensions
+  const { width, height, sheet } = layout.dimensions
+  const page = sheet ? A4 : { width, height }
   const doc = new jsPDF({
-    orientation: width >= height ? 'landscape' : 'portrait',
+    orientation: page.width >= page.height ? 'landscape' : 'portrait',
     unit: 'mm',
-    format: [width, height],
+    format: [page.width, page.height],
   })
 
   const expandedRows = expandRows(rows, qtyCol, useQty, maxLabels)
 
-  // Page 1 is the blank calibration page
+  // On a roll, page 1 is the blank calibration page. Sheets have none: it would waste stickers.
   let previousRow = null
   let elements = []
   let barcodeImage = null
 
-  expandedRows.forEach((row) => {
+  expandedRows.forEach((row, index) => {
     if (row !== previousRow) {
       elements = layoutLabel(layout, row)
       const barcode = elements.find((el) => el.type === 'barcode')
@@ -54,14 +56,22 @@ export function generateLabelPdf({ rows, layout, qtyCol, useQty, maxLabels = Inf
       previousRow = row
     }
 
-    doc.addPage([width, height])
+    let origin = { x: 0, y: 0 }
+    if (sheet) {
+      const slot = (sheet.startAt - 1 + index) % stickersPerSheet(sheet)
+      if (slot === 0 && index > 0) doc.addPage([page.width, page.height])
+      origin = stickerPosition(layout.dimensions, sheet, slot)
+    } else {
+      doc.addPage([page.width, page.height])
+    }
+
     elements.forEach((el) => {
       if (el.type === 'text') {
         doc.setFontSize(el.fontSize)
         doc.setFont('helvetica', el.fontWeight)
-        doc.text(el.text, el.x, el.y)
+        doc.text(el.text, origin.x + el.x, origin.y + el.y)
       } else {
-        doc.addImage(barcodeImage, 'PNG', el.x, el.y, el.width, el.height, undefined, 'FAST')
+        doc.addImage(barcodeImage, 'PNG', origin.x + el.x, origin.y + el.y, el.width, el.height, undefined, 'FAST')
       }
     })
   })
