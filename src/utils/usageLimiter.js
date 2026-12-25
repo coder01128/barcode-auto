@@ -1,30 +1,22 @@
 const STORAGE_KEY = 'barcodeauto_usage'
-const FREE_LIMIT = 1000
 
-export function getUsage() {
+/** Free labels per browser, in total. Never resets. */
+export const FREE_LIMIT = 50
+
+function usedLabels() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return { count: 0, sessionId: null }
-    const data = JSON.parse(raw)
-    return data
+    const count = Number(JSON.parse(localStorage.getItem(STORAGE_KEY))?.count)
+    return Number.isFinite(count) && count > 0 ? Math.floor(count) : 0
   } catch {
-    return { count: 0, sessionId: null }
+    return 0
   }
 }
 
-export function incrementUsage() {
-  const usage = getUsage()
-  usage.count += 1
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(usage))
-  return usage.count
-}
-
-export function canGenerate() {
-  const usage = getUsage()
-  return usage.count < FREE_LIMIT
-}
-
 export function remainingLabels() {
-  const usage = getUsage()
-  return Math.max(0, FREE_LIMIT - usage.count)
+  return Math.max(0, FREE_LIMIT - usedLabels())
+}
+
+/** Call only once a PDF exists. */
+export function recordLabels(count) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ count: usedLabels() + count }))
 }

@@ -35,7 +35,7 @@ Local path: `C:\ccode\git-repos\barcode-auto`
 
 ## Free Tier
 
-The app has a free tier of 1,000 labels. A counter in the top-right shows remaining labels. This is tracked in localStorage. Don't modify this logic unless explicitly asked.
+The app has a free tier of 50 labels per browser in total (no monthly reset). A counter in the top-right shows remaining labels. Every label printed counts, quantities included; the blank calibration page does not. This is tracked in localStorage. Don't modify this logic unless explicitly asked.
 
 ## Barcode Formats Supported
 

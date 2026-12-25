@@ -2,18 +2,29 @@ import { jsPDF } from 'jspdf'
 import { layoutLabel } from './layoutEngine'
 import { renderBarcode } from './barcodeRender'
 
-/** One entry per label to print: rows repeated by their quantity when enabled. */
-export function expandRows(rows, qtyCol, useQty) {
-  if (!qtyCol || !useQty) return rows
+function copiesOf(row, qtyCol, useQty) {
+  return qtyCol && useQty ? Math.max(0, parseInt(row[qtyCol], 10) || 1) : 1
+}
+
+/** How many labels a job prints, quantities included. */
+export function countLabels(rows, qtyCol, useQty) {
+  return rows.reduce((sum, row) => sum + copiesOf(row, qtyCol, useQty), 0)
+}
+
+/** One entry per label to print, in spreadsheet order, up to maxLabels. */
+function expandRows(rows, qtyCol, useQty, maxLabels) {
   const expanded = []
-  rows.forEach((row) => {
-    const qty = parseInt(row[qtyCol], 10) || 1
-    for (let i = 0; i < qty; i++) expanded.push(row)
-  })
+  for (const row of rows) {
+    const copies = copiesOf(row, qtyCol, useQty)
+    for (let i = 0; i < copies; i++) {
+      if (expanded.length >= maxLabels) return expanded
+      expanded.push(row)
+    }
+  }
   return expanded
 }
 
-export function generateLabelPdf({ rows, layout, qtyCol, useQty }) {
+export function generateLabelPdf({ rows, layout, qtyCol, useQty, maxLabels = Infinity }) {
   if (!layout.fits) {
     throw new Error('The text does not fit this label. Go back and remove some fields.')
   }
@@ -25,7 +36,7 @@ export function generateLabelPdf({ rows, layout, qtyCol, useQty }) {
     format: [width, height],
   })
 
-  const expandedRows = expandRows(rows, qtyCol, useQty)
+  const expandedRows = expandRows(rows, qtyCol, useQty, maxLabels)
 
   // Page 1 is the blank calibration page
   let previousRow = null
