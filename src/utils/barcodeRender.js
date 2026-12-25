@@ -1,0 +1,118 @@
+// One barcode renderer for the PDF and the on-screen previews.
+//
+// Every size is worked out in mm first, then drawn on a canvas with exactly the
+// same proportions, so the image is never stretched when it is placed.
+
+import JsBarcode from 'jsbarcode'
+
+const FORMATS = {
+  ean13: 'EAN13',
+  upca: 'UPC', // JsBarcode has no "UPC-A" - it throws
+  code128: 'CODE128',
+  code39: 'CODE39',
+}
+
+// White space the scanner needs on each side, in narrow-bar widths. EAN-13
+// needs 11 left and 7 right, but its leading digit already uses 12 on the left.
+const QUIET_MODULES = { ean13: 7, upca: 9, code128: 10, code39: 10 }
+
+// Widest allowed narrow bar, in mm
+const MAX_MODULE_MM = { ean13: 0.66, upca: 0.66, code128: 1, code39: 1 }
+
+const SIDE_MARGIN_MODULES = 8 / 3
+const DIGIT_WIDTH_EM = 0.62 // monospace digit width, rounded up
+
+const isRetail = (type) => type === 'ean13' || type === 'upca'
+
+function encodableValue(value, type) {
+  const str = String(value ?? '')
+  // Stray spaces can never be part of an EAN or UPC number
+  return isRetail(type) ? str.trim() : str
+}
+
+/** Bar counts for a value, or null if the format cannot encode it. */
+function encode(value, type) {
+  if (!value) return null
+  const target = {}
+  try {
+    JsBarcode(target, value, { format: FORMATS[type] || 'CODE128', displayValue: true })
+  } catch {
+    return null
+  }
+  const parts = target.encodings
+  const total = parts.reduce((sum, p) => sum + p.data.length, 0)
+  const all = parts.map((p) => p.data).join('')
+  return { total, bars: all.lastIndexOf('1') - all.indexOf('1') + 1 }
+}
+
+/** Widest a barcode image of this type can get inside `boxWidth` mm. */
+export function maxBarcodeWidth(type, boxWidth) {
+  const modules = { ean13: 107, upca: 111 }[type]
+  if (!modules) return boxWidth
+  return Math.min(boxWidth, MAX_MODULE_MM[type] * (modules + 2 * SIDE_MARGIN_MODULES))
+}
+
+/**
+ * Size and centre one barcode.
+ * @returns {object|null} null when the value cannot be encoded
+ */
+export function layoutBarcode({ value, type, y, height, boxWidth, labelWidth }) {
+  const text = encodableValue(value, type)
+  const code = encode(text, type)
+  if (!code) return null
+
+  const imageModules = code.total + 2 * SIDE_MARGIN_MODULES
+  const quiet = QUIET_MODULES[type] ?? 10
+  const module = Math.min(
+    boxWidth / imageModules,
+    MAX_MODULE_MM[type] ?? 1,
+    labelWidth / ((isRetail(type) ? code.bars : code.total) + 2 * quiet),
+  )
+  const width = module * imageModules
+
+  // Vertical split between bars, digits and margins
+  const digitUnits = isRetail(type) ? 30 : 40
+  const unit = height / (height * 6 + digitUnits + 24)
+  const margin = 8 * unit
+  const digits = Math.min(
+    digitUnits * unit,
+    isRetail(type) ? module * 10 : (code.bars * module) / (text.length * DIGIT_WIDTH_EM),
+  )
+
+  return {
+    type: 'barcode',
+    value: text,
+    barcodeType: type,
+    x: (labelWidth - width) / 2,
+    y,
+    width,
+    height,
+    module,
+    margin,
+    digits,
+    bars: height - digits - 3 * margin,
+  }
+}
+
+/** Draw a barcode produced by layoutBarcode. Browser only. */
+export function renderBarcode(el) {
+  const modulePx = Math.max(3, Math.round(el.module * 6))
+  const px = (mm) => Math.round((mm * modulePx) / el.module)
+  const side = Math.round(SIDE_MARGIN_MODULES * modulePx)
+  const canvas = document.createElement('canvas')
+  JsBarcode(canvas, el.value, {
+    format: FORMATS[el.barcodeType] || 'CODE128',
+    width: modulePx,
+    height: px(el.bars),
+    displayValue: true,
+    fontSize: px(el.digits),
+    textMargin: px(el.margin),
+    marginTop: px(el.margin),
+    marginBottom: px(el.margin),
+    marginLeft: side,
+    marginRight: side,
+    background: '#ffffff',
+    lineColor: '#000000',
+  })
+  return canvas.toDataURL('image/png')
+}

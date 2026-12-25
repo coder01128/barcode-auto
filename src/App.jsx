@@ -175,22 +175,12 @@ export default function App() {
   const handleGenerate = useCallback(() => {
     setGenerating(true)
     try {
-      const result = generateLabelPdf({
+      const { doc } = generateLabelPdf({
         rows: effectiveRows,
-        barcodeCol: config.barcodeCol,
-        barcodeType: config.barcodeType,
         layout: config.layout,
-        dimensions: config.dimensions,
         qtyCol: config.qtyCol,
         useQty: config.useQty,
       })
-      const { doc, fits } = result
-      if (!fits) {
-        const proceed = window.confirm(
-          'Warning: Some content may overflow the label edges. Try selecting fewer columns or increasing label size. Generate anyway?'
-        )
-        if (!proceed) { setGenerating(false); return }
-      }
       doc.save(`barcode-labels-${Date.now()}.pdf`)
     } catch (err) {
       alert('Error generating PDF: ' + err.message)
@@ -346,8 +336,10 @@ export default function App() {
                 <LayoutPicker
                   fields={config.selectedCols}
                   barcodeCol={config.barcodeCol}
+                  barcodeType={config.barcodeType}
                   columnStyles={config.columnStyles}
                   dimensions={config.dimensions}
+                  rows={effectiveRows}
                   onConfirm={handleLayout}
                   onBack={handleBack}
                 />
@@ -372,10 +364,7 @@ export default function App() {
 
                   <LabelPreview
                     layout={config.layout}
-                    dimensions={config.dimensions}
                     rows={effectiveRows}
-                    barcodeCol={config.barcodeCol}
-                    barcodeType={config.barcodeType}
                     minWidth={verified ? undefined : 320}
                     title={verified ? 'Label preview' : 'Verify this label'}
                   />
