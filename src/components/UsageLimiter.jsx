@@ -9,10 +9,9 @@ export default function UsageLimiter({ jobLabels, remaining }) {
   return (
     <div role="alert" className="rounded-lg border-2 border-[#FFD700] bg-[#FFD700]/10 p-4 text-sm text-neutral-800 dark:text-neutral-100">
       {remaining === 0 ? (
-        <>
-          <p className="text-base font-bold">You have no free labels left</p>
-          <p>You have used all {FREE_LIMIT} free labels in this browser, so PDF downloads are blocked.</p>
-        </>
+        <p className="text-base font-bold">
+          You&apos;ve used your {FREE_LIMIT} free labels. Unlimited labels coming soon.
+        </p>
       ) : (
         <>
           <p className="text-base font-bold">

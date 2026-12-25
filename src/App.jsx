@@ -14,6 +14,7 @@ import { countLabels, generateLabelPdf } from './utils/pdfGenerator'
 import { FREE_LIMIT, recordLabels, remainingLabels } from './utils/usageLimiter'
 import { validateBarcodeData } from './utils/barcodeValidator'
 import { decodeFileBuffer } from './utils/decodeFileBuffer'
+import { track, countRange } from './utils/analytics'
 
 async function loadSampleCSV(filename) {
   const res = await fetch(`${import.meta.env.BASE_URL}samples/${filename}`)
@@ -24,7 +25,7 @@ async function loadSampleCSV(filename) {
     : XLSX.read(decoded.data, { type: 'string', raw: false })
   const sheet = workbook.Sheets[workbook.SheetNames[0]]
   const json = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false })
-  return { headers: Object.keys(json[0]), rows: json }
+  return { headers: Object.keys(json[0]), rows: json, isSample: true }
 }
 
 const STEPS = ['upload', 'columns', 'dimensions', 'layout', 'generate']
@@ -75,7 +76,10 @@ export default function App() {
 
   const handleSplashDismiss = useCallback(() => setShowSplash(false), [])
 
-  const handleChooseGenerator = useCallback(() => setAppMode('generator'), [])
+  const handleChooseGenerator = useCallback(() => {
+    track('path_chosen', { path: 'needs barcodes' })
+    setAppMode('generator')
+  }, [])
 
   const resetValidation = useCallback(() => {
     setPendingValidation(null)
@@ -85,6 +89,7 @@ export default function App() {
   }, [])
 
   const handleChooseWizard = useCallback(() => {
+    track('path_chosen', { path: 'has barcodes' })
     setFromGenerator(false)
     setStep(0)
     setParsedData(null)
@@ -97,6 +102,7 @@ export default function App() {
     setLoadingSample('need')
     try {
       const data = await loadSampleCSV('sample-need-barcodes.csv')
+      track('sample_loaded', { path: 'needs barcodes' })
       setGeneratorInitialData(data)
       setAppMode('generator')
     } catch (err) {
@@ -109,6 +115,7 @@ export default function App() {
     setLoadingSample('have')
     try {
       const data = await loadSampleCSV('sample-have-barcodes.csv')
+      track('sample_loaded', { path: 'has barcodes' })
       setFromGenerator(false)
       resetValidation()
       setParsedData(data)
@@ -141,6 +148,11 @@ export default function App() {
 
     const values = (parsedData?.rows ?? []).map((r) => String(r[cols.barcodeCol] ?? ''))
     const result = validateBarcodeData(values, cols.barcodeType)
+    track('columns_chosen', { format: cols.barcodeType, columns: cols.selectedCols.length })
+    track('barcode_check', {
+      format: cols.barcodeType,
+      result: result.blocked.length > 0 ? 'errors' : result.warned.length > 0 ? 'warnings' : 'clean',
+    })
 
     // Clean data never sees the gate
     if (result.blocked.length === 0 && result.warned.length === 0) {
@@ -151,6 +163,10 @@ export default function App() {
   }, [parsedData])
 
   const handleGateProceed = useCallback(({ excluded, fixes }) => {
+    track('barcode_problems_resolved', {
+      rows_excluded: countRange(excluded.length),
+      rows_fixed: countRange(Object.keys(fixes).length),
+    })
     setExcludedRows(excluded)
     setBarcodeFixes(fixes)
     setPendingValidation(null)
@@ -160,11 +176,13 @@ export default function App() {
   const handleGateCancel = useCallback(() => setPendingValidation(null), [])
 
   const handleDimensions = useCallback((dims) => {
+    track('label_size_chosen', { width_mm: dims.width, height_mm: dims.height })
     setConfig((prev) => ({ ...prev, dimensions: dims }))
     setStep(3)
   }, [])
 
   const handleLayout = useCallback((layout) => {
+    track('layout_chosen')
     setConfig((prev) => ({ ...prev, layout }))
     setStep(4)
   }, [])
@@ -189,12 +207,15 @@ export default function App() {
     () => countLabels(effectiveRows, config.qtyCol, config.useQty),
     [effectiveRows, config.qtyCol, config.useQty],
   )
-  const downloadCount = Math.min(totalLabels, labelsLeft)
+  // Labels made from the built-in samples are always free
+  const isSample = Boolean(parsedData?.isSample)
+  const labelsAllowed = isSample ? Infinity : labelsLeft
+  const downloadCount = Math.min(totalLabels, labelsAllowed)
 
   const handleGenerate = useCallback(() => {
     // Another tab may have used labels since this page last checked
     const left = remainingLabels()
-    if (downloadCount === 0 || downloadCount > left) {
+    if (downloadCount === 0 || (!isSample && downloadCount > left)) {
       setLabelsLeft(left)
       return
     }
@@ -208,13 +229,17 @@ export default function App() {
         maxLabels: downloadCount,
       })
       doc.save(`barcode-labels-${Date.now()}.pdf`)
-      recordLabels(labelCount)
-      setLabelsLeft(remainingLabels())
+      if (!isSample) {
+        recordLabels(labelCount)
+        setLabelsLeft(remainingLabels())
+      }
+      track('pdf_downloaded', { labels: countRange(labelCount), format: config.barcodeType })
     } catch (err) {
+      track('pdf_failed')
       alert('Error generating PDF: ' + err.message)
     }
     setGenerating(false)
-  }, [effectiveRows, config, downloadCount])
+  }, [effectiveRows, config, downloadCount, isSample])
 
   const handleBack = useCallback(() => {
     if (step === 0 || (fromGenerator && step === 1)) {
@@ -263,9 +288,11 @@ export default function App() {
             BarcodeAuto
           </button>
           <div className="flex items-center gap-3 text-xs">
-            <span className="text-sm font-semibold text-[#FFD700]">
-              {labelsLeft} of {FREE_LIMIT} free labels left
-            </span>
+            {labelsLeft !== Infinity && (
+              <span className="text-sm font-semibold text-[#FFD700]">
+                {labelsLeft} of {FREE_LIMIT} free labels left
+              </span>
+            )}
             <button
               onClick={() => setDark(d => !d)}
               className="p-1.5 rounded-lg hover:bg-white/10 transition-colors"
@@ -349,6 +376,7 @@ export default function App() {
                 <ColumnSelector
                   headers={parsedData.headers}
                   rows={parsedData.rows}
+                  generated={parsedData.generated}
                   onConfirm={handleColumns}
                   onBack={handleBack}
                 />
@@ -379,7 +407,7 @@ export default function App() {
                     {' '}PDF includes 1 blank calibration page for thermal printer alignment.
                   </p>
 
-                  <UsageLimiter jobLabels={totalLabels} remaining={labelsLeft} />
+                  <UsageLimiter jobLabels={totalLabels} remaining={labelsAllowed} />
 
                   {!verified && (
                     <p className="text-sm text-neutral-600 dark:text-neutral-300">
@@ -427,11 +455,14 @@ export default function App() {
                           ? 'Generating...'
                           : downloadCount > 0 && downloadCount < totalLabels
                             ? `Download first ${downloadCount} label${downloadCount === 1 ? '' : 's'}`
-                            : `Download PDF (${totalLabels} labels)`}
+                            : `Download PDF (${totalLabels} label${totalLabels === 1 ? '' : 's'})`}
                       </button>
                     ) : (
                       <button
-                        onClick={() => setVerified(true)}
+                        onClick={() => {
+                          track('label_verified')
+                          setVerified(true)
+                        }}
                         disabled={rowCount === 0}
                         className={`px-8 py-2 rounded-lg font-semibold transition-all duration-200 ${
                           rowCount === 0

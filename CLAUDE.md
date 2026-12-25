@@ -11,7 +11,7 @@ Local path: `C:\ccode\git-repos\barcode-auto`
 - Dark theme: background `#2D2D2D`, surface cards slightly lighter
 - Gold accent: `#FFD700` — used for active states, highlights, buttons, progress indicators
 - Font: Inter
-- Privacy badge: green border, shield icon, "All processing happens in your browser"
+- Privacy badge: green border, shield icon, "Your spreadsheet stays on your computer. We never see it or store it."
 - All buttons must be visually obvious — gold border or gold background, with hover states. No unstyled text-only CTAs.
 
 ## Architecture
@@ -21,11 +21,11 @@ Local path: `C:\ccode\git-repos\barcode-auto`
 - Spreadsheet parsing: SheetJS (xlsx)
 - Barcode rendering: JsBarcode (EAN-13, Code 128, UPC-A, Code 39). Linear only — there is no QR support and no QR library
 - PDF generation: jsPDF
-- 100% client-side — zero server calls, zero data uploads. This is a hard rule. Never add fetch/API calls to external services.
+- Client-side only: spreadsheets are read and labels are made in the browser. The one outside call is anonymous step tracking (PostHog, `src/utils/analytics.js`). Never add any other fetch/API calls to external services.
 
 ## Hard Rules
 
-1. **No server calls.** All processing is browser-only. Never introduce backend dependencies, API calls, or external data transmission. The privacy promise ("No data uploaded to servers") is a core trust feature.
+1. **No spreadsheet data leaves the browser; anonymous step tracking only.** All processing is browser-only. Never introduce backend dependencies or API calls. Tracking may send only the events and properties listed in `ALLOWED` in `src/utils/analytics.js`: never file names, column names, barcode values or cell contents, and no screen recording. The privacy promise ("Your spreadsheet stays on your computer") is a core trust feature.
 2. **No git push to main.** Always work on feature branches. Branch naming: `feature/<name>` or `fix/<name>`.
 3. **No package installs without asking.** Don't add new npm dependencies unless the task explicitly requires it and there's no way to achieve it with existing deps.
 4. **No Vercel CLI.** This app deploys via GitHub Pages, not Vercel.
@@ -35,7 +35,16 @@ Local path: `C:\ccode\git-repos\barcode-auto`
 
 ## Free Tier
 
-The app has a free tier of 50 labels per browser in total (no monthly reset). A counter in the top-right shows remaining labels. Every label printed counts, quantities included; the blank calibration page does not. This is tracked in localStorage. Don't modify this logic unless explicitly asked.
+50 labels per browser in total, with no monthly reset. The number lives in one place: `FREE_LIMIT` in `src/utils/usageLimiter.js`. The count is kept in localStorage.
+
+- Every label in a downloaded PDF counts, quantities included. The blank calibration page does not. A PDF that fails uses nothing.
+- Labels made from the built-in sample files never count and are never blocked.
+- The header shows "X of 50 free labels left".
+- If a job is bigger than what is left, the app offers the first labels that fit, in spreadsheet order.
+- At zero, only the PDF download is blocked (`UsageLimiter.jsx`). Every step before it still works.
+- **Unlock link:** `?unlock=CODE` gives that browser unlimited labels and hides the counter. `src/utils/unlock.js` must stay the first import in `main.jsx`, so the code is out of the address before analytics starts. This repo is public: commit only the SHA-256 hash, never the code.
+
+Don't modify this logic unless explicitly asked.
 
 ## Barcode Formats Supported
 
@@ -70,6 +79,9 @@ barcode-auto/
 - [ ] EAN-13 check digits are mathematically valid
 - [ ] No duplicate barcodes in output
 - [ ] All buttons across all steps are visually highlighted (gold border/bg + hover)
-- [ ] Free tier label counter still works
-- [ ] "All processing in browser" remains true — no network requests added
+- [ ] Free tier: counter goes down by labels printed (quantities included), not by rows; failed PDFs and samples do not count
+- [ ] Free tier: a job bigger than what is left offers the first labels that fit; at zero only the PDF download is blocked
+- [ ] Unlock link: counter hidden and never blocked, still so after a refresh, code gone from the address bar; a wrong code does nothing
+- [ ] `npm run test:layout` passes
+- [ ] No spreadsheet data in any network request — only the allowed tracking events
 - [ ] Dark/gold aesthetic is consistent, no style regressions

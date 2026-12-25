@@ -1,3 +1,5 @@
+import { isUnlocked } from './unlock'
+
 const STORAGE_KEY = 'barcodeauto_usage'
 
 /** Free labels per browser, in total. Never resets. */
@@ -12,11 +14,15 @@ function usedLabels() {
   }
 }
 
+/** Infinity in browsers opened with the unlock link. */
 export function remainingLabels() {
-  return Math.max(0, FREE_LIMIT - usedLabels())
+  return isUnlocked() ? Infinity : Math.max(0, FREE_LIMIT - usedLabels())
 }
 
 /** Call only once a PDF exists. */
 export function recordLabels(count) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({ count: usedLabels() + count }))
+  if (isUnlocked()) return
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ count: usedLabels() + count }))
+  } catch { /* storage unavailable: the PDF is already saved, so carry on */ }
 }
