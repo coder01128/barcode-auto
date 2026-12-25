@@ -1,25 +1,25 @@
-import { canGenerate, remainingLabels } from '../utils/usageLimiter'
+import { FREE_LIMIT } from '../utils/usageLimiter'
 
-export default function UsageLimiter({ labelCount, onUpgrade }) {
-  if (canGenerate()) return null
+const labels = (n) => `${n} label${n === 1 ? '' : 's'}`
+
+/** Shown when a job is bigger than the free labels left. */
+export default function UsageLimiter({ jobLabels, remaining }) {
+  if (jobLabels <= remaining) return null
 
   return (
-    <div className="bg-white rounded-lg border-2 border-accent p-6 text-center space-y-3">
-      <h3 className="text-lg font-bold">Free limit reached</h3>
-      <p className="text-sm text-neutral-600">
-        You&apos;ve used all {1000} labels in this session. Upgrade for unlimited labels.
-      </p>
-      <div className="flex flex-col sm:flex-row gap-3 justify-center">
-        <button
-          onClick={onUpgrade}
-          className="px-6 py-2 bg-accent text-white rounded-lg font-semibold hover:bg-[#d96c1e] transition-all duration-200 active:scale-[0.97]"
-        >
-          Single batch — $1.99
-        </button>
-        <button className="px-6 py-2 border border-neutral-300 rounded-lg font-medium hover:bg-neutral-50 transition-all duration-200 active:scale-[0.97]">
-          Pro Monthly — $9.99/mo
-        </button>
-      </div>
+    <div role="alert" className="rounded-lg border-2 border-[#FFD700] bg-[#FFD700]/10 p-4 text-sm text-neutral-800 dark:text-neutral-100">
+      {remaining === 0 ? (
+        <p className="text-base font-bold">
+          You&apos;ve used your {FREE_LIMIT} free labels. Unlimited labels coming soon.
+        </p>
+      ) : (
+        <>
+          <p className="text-base font-bold">
+            This job has {labels(jobLabels)}. You have {remaining} free label{remaining === 1 ? '' : 's'} left.
+          </p>
+          <p>You can download the first {labels(remaining)}, in spreadsheet order.</p>
+        </>
+      )}
     </div>
   )
 }

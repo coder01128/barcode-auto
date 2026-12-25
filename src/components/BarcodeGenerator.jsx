@@ -129,6 +129,7 @@ export default function BarcodeGenerator({ onHandoff, onBack, initialData }) {
     onHandoff({
       headers: [...parsedData.headers, 'GENERATED_BARCODE'],
       rows: enrichedRows,
+      isSample: parsedData.isSample,
       generated: { barcodeCol: 'GENERATED_BARCODE', barcodeType: format },
     })
   }
