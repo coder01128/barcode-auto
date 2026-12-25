@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { BARCODE_TYPES } from '../utils/barcodeUtils'
+import { BARCODE_TYPES, barcodeTypeLabel } from '../utils/barcodeUtils'
 import { detectBarcodeColumn } from '../utils/detectBarcodeColumn'
 
 const QTY_NAMES = ['qty', 'quantity']
@@ -144,7 +144,7 @@ export default function ColumnSelector({ headers, rows, generated, onConfirm, on
             className="w-full p-2 border rounded-lg text-sm dark:bg-neutral-700 dark:border-neutral-600 dark:text-neutral-200"
           >
             {BARCODE_TYPES.map((bt) => (
-              <option key={bt.id} value={bt.id}>{bt.name}</option>
+              <option key={bt.id} value={bt.id}>{barcodeTypeLabel(bt)}</option>
             ))}
           </select>
         </div>

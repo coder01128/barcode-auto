@@ -24,7 +24,8 @@ export default function LayoutPicker({ fields, barcodeCol, barcodeType, columnSt
     [fields, barcodeCol, barcodeType, columnStyles, dimensions, rows],
   )
   const selected = layouts.find((l) => l.id === selectedId) ?? null
-  const canContinue = Boolean(selected?.fits)
+  const badBarcode = layouts[0].badBarcode
+  const canContinue = Boolean(selected?.fits) && badBarcode === null
 
   function saveDefaults() {
     if (selected) {
@@ -38,6 +39,15 @@ export default function LayoutPicker({ fields, barcodeCol, barcodeType, columnSt
     <div className="space-y-6">
       <h2 className="text-xl font-bold dark:text-[#E8E8E8]">Choose a layout</h2>
       <p className="text-sm text-neutral-600 dark:text-neutral-300">Select how your labels should look</p>
+
+      {badBarcode !== null && (
+        <div role="alert" className="rounded-lg border-2 border-[var(--color-danger-text)] p-3 text-sm text-[var(--color-danger-text)]">
+          <p className="font-bold">
+            {badBarcode ? `"${badBarcode}" cannot be made into this type of barcode` : 'A row has no barcode number'}
+          </p>
+          <p>Go back to Columns and choose another barcode format, or correct the number in your spreadsheet.</p>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {layouts.map((layout) => (

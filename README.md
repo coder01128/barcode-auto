@@ -12,7 +12,7 @@ Convert spreadsheet stock lists into print-ready thermal barcode label PDFs. Upl
 4. **Set dimensions** — choose label width, height, and gap to match your thermal roll.
 5. **Generate** — download a print-ready PDF laid out for your label printer.
 
-Supports EAN-13, Code 128, UPC-A, and Code 39. Linear symbologies only.
+Supports Code 128, Code 39, EAN-13, EAN-8, ITF-14 and UPC-A. Linear symbologies only.
 
 ## Why it exists
 

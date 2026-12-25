@@ -12,6 +12,8 @@
 // Every pattern below uses \u escapes on purpose - the characters this module
 // hunts for are invisible, and literal ones in the source cannot be reviewed.
 
+import { checkDigit, hasValidCheckDigit } from './checkDigit.js'
+
 const ZERO_WIDTH_CHARS = ['\u200B', '\u200C', '\u200D', '\uFEFF']
 
 // Alternation rather than a character class: U+200D is a joiner, and linters
@@ -62,6 +64,7 @@ export function normalizeValue(raw) {
  */
 export function proposedFixForRow(raw, symbology) {
   const normalized = normalizeValue(raw)
+  if (lostLeadingZero(normalized, symbology)) return `0${normalized}`
   return symbology === 'code39' ? normalized.toUpperCase() : normalized
 }
 
@@ -88,17 +91,18 @@ export function toDisplayValue(raw) {
   return out
 }
 
-/** Mod-10 check digit used by both EAN-13 and UPC-A. */
-function checkDigit(digits) {
-  let sum = 0
-  for (let i = 0; i < digits.length; i++) {
-    sum += parseInt(digits[i], 10) * (i % 2 === 0 ? 1 : 3)
-  }
-  return String((10 - (sum % 10)) % 10)
+// Formats that must have every digit. A missing check digit can be worked out,
+// but a missing leading zero looks exactly the same, so that case is asked about.
+const FULL_LENGTH = {
+  ean8: { name: 'EAN-8', digits: 8 },
+  itf14: { name: 'ITF-14', digits: 14 },
 }
 
-function hasValidCheckDigit(code) {
-  return checkDigit(code.slice(0, -1)) === code.slice(-1)
+/** True when a number one digit short is already valid once a leading 0 is put back. */
+function lostLeadingZero(normalized, symbology) {
+  const format = FULL_LENGTH[symbology]
+  return Boolean(format) && /^\d+$/.test(normalized)
+    && normalized.length === format.digits - 1 && hasValidCheckDigit(`0${normalized}`)
 }
 
 function entry(rowIndex, rawValue, rule, message, proposedFix) {
@@ -158,6 +162,25 @@ function findBlockingIssue(rowIndex, raw, normalized, symbology) {
     }
   }
 
+  const full = FULL_LENGTH[symbology]
+  if (full) {
+    const { name, digits } = full
+    const rule = symbology.toUpperCase()
+    if (!/^\d+$/.test(normalized) || normalized.length < digits - 1 || normalized.length > digits) {
+      const nonDigits = normalized.replace(/\d/g, '')
+      const msg = nonDigits.length > 0
+        ? `${name} allows digits only - found non-digit character${plural(nonDigits.length)}: ${quoteList([...nonDigits])}`
+        : `${name} needs exactly ${digits} digits, or ${digits - 1} without the check digit - this has ${normalized.length}`
+      return entry(rowIndex, raw, `${rule}_FORMAT`, msg, null)
+    }
+    if (normalized.length === digits && !hasValidCheckDigit(normalized)) {
+      const correct = checkDigit(normalized.slice(0, -1))
+      return entry(rowIndex, raw, `${rule}_CHECKSUM`,
+        `Check digit is wrong - should be ${correct}, not ${normalized.slice(-1)}`,
+        normalized.slice(0, -1) + correct)
+    }
+  }
+
   if (symbology === 'code39') {
     const upper = normalized.toUpperCase()
     if (!CODE39_RE.test(upper)) {
@@ -213,6 +236,12 @@ function findWarnings(rowIndex, raw, normalized, symbology) {
       `${str.length}-digit number - long numerics are easily rounded by spreadsheet software, so check it against the source`,
       null))
   }
+  if (lostLeadingZero(normalized, symbology)) {
+    const { name, digits } = FULL_LENGTH[symbology]
+    warnings.push(entry(rowIndex, raw, 'LEADING_ZERO',
+      `Only ${normalized.length} of ${digits} digits - your spreadsheet probably dropped a 0 from the front of this ${name}. Accept the fix to put it back, or keep it to add a check digit to the end instead`,
+      `0${normalized}`))
+  }
   if (symbology === 'code39' && /[a-z]/.test(str)) {
     warnings.push(entry(rowIndex, raw, 'CODE39_LOWERCASE',
       'Code 39 only supports uppercase - the encoded barcode will differ from your spreadsheet',
@@ -259,7 +288,7 @@ export function findDuplicateGroups(values) {
 
 /**
  * @param {string[]} values     barcode column value per row, in row order
- * @param {string} symbology    one of: ean13 | upca | code128 | code39
+ * @param {string} symbology    one of: ean13 | ean8 | upca | itf14 | code128 | code39
  * @returns {{ blocked: object[], warned: object[], clean: number[] }}
  */
 export function validateBarcodeData(values, symbology) {

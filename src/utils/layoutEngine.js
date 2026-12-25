@@ -5,7 +5,7 @@
 //   layoutLabel()      places one row's text and barcode using those sizes
 
 import { jsPDF } from 'jspdf'
-import { layoutBarcode, maxBarcodeWidth } from './barcodeRender.js'
+import { canDrawBarcode, layoutBarcode, maxBarcodeWidth } from './barcodeRender.js'
 
 export const PT_TO_MM = 0.3528
 
@@ -295,6 +295,8 @@ function findFieldsToRemove(fields, tryFields, heightOf) {
  *
  * `fits: false` means the label must not be printed. `removeFields` then names
  * the fields to drop, or is null when the label is too small whatever is dropped.
+ *
+ * `badBarcode` is the first value that cannot be drawn as a barcode, or null.
  */
 export function generateLayouts({ fields, barcodeCol, barcodeType, columnStyles, dimensions, rows }) {
   const allFields = makeFields((fields ?? []).filter((f) => f !== barcodeCol), columnStyles)
@@ -305,6 +307,9 @@ export function generateLayouts({ fields, barcodeCol, barcodeType, columnStyles,
     if (!cache.has(key)) cache.set(key, measureCell(value, field.bold))
     return cache.get(key)
   }
+
+  const badRow = rows.find((row) => !canDrawBarcode(row[barcodeCol], barcodeType))
+  const badBarcode = badRow ? String(badRow[barcodeCol] ?? '') : null
 
   return LAYOUT_TEMPLATES.map((template) => {
     const shown = (list) => list.slice(0, template.maxFields ?? list.length)
@@ -326,6 +331,7 @@ export function generateLayouts({ fields, barcodeCol, barcodeType, columnStyles,
       fits: Boolean(sizes),
       sizes,
       removeFields: [],
+      badBarcode,
     }
     if (!sizes) {
       const width = columnWidth(dimensions, 1)

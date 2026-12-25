@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import * as XLSX from 'xlsx'
-import { BARCODE_TYPES } from '../utils/barcodeUtils'
+import { BARCODE_TYPES, barcodeTypeLabel } from '../utils/barcodeUtils'
 import { generateAllBarcodes } from '../utils/barcodeGenerator'
 import { findDuplicateGroups } from '../utils/barcodeValidator'
 import { decodeFileBuffer } from '../utils/decodeFileBuffer'
@@ -272,8 +272,8 @@ export default function BarcodeGenerator({ onHandoff, onBack, initialData }) {
               onChange={(e) => setFormat(e.target.value)}
               className="w-full p-2 border rounded-lg text-sm dark:bg-neutral-700 dark:border-neutral-600 dark:text-neutral-200"
             >
-              {BARCODE_TYPES.map((bt) => (
-                <option key={bt.id} value={bt.id}>{bt.name}</option>
+              {BARCODE_TYPES.filter((bt) => bt.canGenerate).map((bt) => (
+                <option key={bt.id} value={bt.id}>{barcodeTypeLabel(bt)}</option>
               ))}
             </select>
             {format === 'ean13' && (

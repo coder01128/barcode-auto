@@ -19,7 +19,7 @@ Local path: `C:\ccode\git-repos\barcode-auto`
 - React + Vite
 - Single-page app with a step wizard (Upload → Columns → Dimensions → Layout → Generate)
 - Spreadsheet parsing: SheetJS (xlsx)
-- Barcode rendering: JsBarcode (EAN-13, Code 128, UPC-A, Code 39). Linear only — there is no QR support and no QR library
+- Barcode rendering: JsBarcode (Code 128, Code 39, EAN-13, EAN-8, ITF-14, UPC-A). Linear only — there is no QR support and no QR library
 - PDF generation: jsPDF
 - Two print modes, chosen on the Dimensions step: label roll (one label per page, blank calibration page first) and A4 sticker sheet (many labels per page, optional start position, no calibration page). Sheet maths and presets live in `src/utils/labelSheet.js`
 - Client-side only: spreadsheets are read and labels are made in the browser. The one outside call is anonymous step tracking (PostHog, `src/utils/analytics.js`). Never add any other fetch/API calls to external services.
@@ -49,10 +49,14 @@ Don't modify this logic unless explicitly asked.
 
 ## Barcode Formats Supported
 
-- EAN-13 (default)
 - Code 128
-- UPC-A
 - Code 39
+- EAN-13 (default)
+- EAN-8 (print only)
+- ITF-14 (print only)
+- UPC-A
+
+Print only: people must already have the number. The barcode generator never offers these, because the app must not invent them.
 
 QR Code was listed here and in the UI but was never implemented — it silently
 rendered a Code 128 linear barcode. Removed. Adding it would need a new
@@ -77,7 +81,7 @@ barcode-auto/
 - [ ] "I already have barcodes" path → existing 5-step flow works unchanged
 - [ ] Barcode generator path → upload → column pick → format pick → preview → download
 - [ ] Downloaded spreadsheet has correct GENERATED_BARCODE column
-- [ ] EAN-13 check digits are mathematically valid
+- [ ] Check digits are valid in every format (`npm run test:barcodes`)
 - [ ] No duplicate barcodes in output
 - [ ] All buttons across all steps are visually highlighted (gold border/bg + hover)
 - [ ] Free tier: counter goes down by labels printed (quantities included), not by rows; failed PDFs and samples do not count

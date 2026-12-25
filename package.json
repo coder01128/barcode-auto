@@ -8,6 +8,7 @@
     "build": "vite build",
     "lint": "eslint .",
     "test:layout": "node scripts/check-layout.mjs",
+    "test:barcodes": "node scripts/check-barcodes.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

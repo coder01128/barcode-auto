@@ -15,13 +15,15 @@ const COLUMNS = ['PRODUCT NAME', 'SKU', 'SIZE', 'COLOUR', 'RETAIL PRICE', 'BRAND
 const LONG_NAME = 'Ladies Slim Fit Stretch Denim Jacket Dark Blu'
 const BARCODES = {
   ean13: ['6001234567899', '6002345678900'],
+  ean8: ['96385074', '65833254'],
   upca: ['036000291452', '012345678905'],
+  itf14: ['16001234567896', '06001234567899'],
   code128: ['CRW-TS-001', 'A1'],
   code39: ['CRW-TS-001', 'A1'],
 }
-const QUIET = { ean13: [11, 7], upca: [9, 9], code128: [10, 10], code39: [10, 10] }
+const QUIET = { ean13: [11, 7], ean8: [7, 7], itf14: [10, 10], upca: [9, 9], code128: [10, 10], code39: [10, 10] }
 // White or digit-only modules inside the image, left of the first bar / right of the last
-const INSET = { ean13: [12, 0], upca: [8, 8], code128: [0, 0], code39: [0, 0] }
+const INSET = { ean13: [12, 0], ean8: [0, 0], itf14: [0, 0], upca: [8, 8], code128: [0, 0], code39: [0, 0] }
 const EPS = 0.01
 
 const short = { 'PRODUCT NAME': 'Crew T-Shirt', SKU: 'CRW-TS-001', SIZE: 'M', COLOUR: 'White', 'RETAIL PRICE': '149.99', BRAND: 'Acme', SUPPLIER: 'Cape Tex', BIN: 'A-12' }
@@ -72,7 +74,7 @@ function check(name, layout, row, [w, h]) {
   if (!bc) return fail('barcode is missing')
   const type = bc.barcodeType
   if (bc.height < 8 - EPS) fail(`barcode is ${bc.height.toFixed(2)}mm high`)
-  if ((type === 'ean13' || type === 'upca') && bc.module > 0.66 + EPS) fail('bars are wider than 0.66mm')
+  if (['ean13', 'ean8', 'upca'].includes(type) && bc.module > 0.66 + EPS) fail('bars are wider than 0.66mm')
   const left = bc.x / bc.module + 8 / 3 + INSET[type][0]
   const right = (w - bc.x - bc.width) / bc.module + 8 / 3 + INSET[type][1]
   if (left < QUIET[type][0] - EPS || right < QUIET[type][1] - EPS) fail('quiet zone is too small')

@@ -7,6 +7,8 @@ import JsBarcode from 'jsbarcode'
 
 const FORMATS = {
   ean13: 'EAN13',
+  ean8: 'EAN8',
+  itf14: 'ITF14',
   upca: 'UPC', // JsBarcode has no "UPC-A" - it throws
   code128: 'CODE128',
   code39: 'CODE39',
@@ -14,20 +16,21 @@ const FORMATS = {
 
 // White space the scanner needs on each side, in narrow-bar widths. EAN-13
 // needs 11 left and 7 right, but its leading digit already uses 12 on the left.
-const QUIET_MODULES = { ean13: 7, upca: 9, code128: 10, code39: 10 }
+const QUIET_MODULES = { ean13: 7, ean8: 7, upca: 9, itf14: 10, code128: 10, code39: 10 }
 
 // Widest allowed narrow bar, in mm
-const MAX_MODULE_MM = { ean13: 0.66, upca: 0.66, code128: 1, code39: 1 }
+const MAX_MODULE_MM = { ean13: 0.66, ean8: 0.66, upca: 0.66, itf14: 1, code128: 1, code39: 1 }
 
 const SIDE_MARGIN_MODULES = 8 / 3
 const DIGIT_WIDTH_EM = 0.62 // monospace digit width, rounded up
 
-const isRetail = (type) => type === 'ean13' || type === 'upca'
+// Drawn with guard bars that run down between the digits
+const isRetail = (type) => type === 'ean13' || type === 'ean8' || type === 'upca'
 
 function encodableValue(value, type) {
   const str = String(value ?? '')
-  // Stray spaces can never be part of an EAN or UPC number
-  return isRetail(type) ? str.trim() : str
+  // Stray spaces can never be part of a digits-only number
+  return isRetail(type) || type === 'itf14' ? str.trim() : str
 }
 
 /** Bar counts for a value, or null if the format cannot encode it. */
@@ -45,9 +48,14 @@ function encode(value, type) {
   return { total, bars: all.lastIndexOf('1') - all.indexOf('1') + 1 }
 }
 
+/** Can this value be drawn as this type of barcode? */
+export function canDrawBarcode(value, type) {
+  return encode(encodableValue(value, type), type) !== null
+}
+
 /** Widest a barcode image of this type can get inside `boxWidth` mm. */
 export function maxBarcodeWidth(type, boxWidth) {
-  const modules = { ean13: 107, upca: 111 }[type]
+  const modules = { ean13: 107, ean8: 67, upca: 111, itf14: 135 }[type]
   if (!modules) return boxWidth
   return Math.min(boxWidth, MAX_MODULE_MM[type] * (modules + 2 * SIDE_MARGIN_MODULES))
 }
