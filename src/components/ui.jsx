@@ -6,8 +6,8 @@ const BASE = 'inline-flex items-center justify-center gap-2 rounded-xl font-semi
 const VARIANTS = {
   // Filled yellow: the one main action on a screen
   primary: 'bg-accent text-on-accent hover:bg-accent-hover hover:shadow-[0_0_0_4px_rgba(255,215,0,0.18)] disabled:hover:bg-accent disabled:hover:shadow-none',
-  // Visible border, fills on hover
-  secondary: 'border border-line-strong bg-surface text-ink hover:border-accent hover:bg-surface-2 disabled:hover:border-line-strong disabled:hover:bg-surface',
+  // Thin yellow border, fills on hover
+  secondary: 'border border-accent-ink bg-surface text-ink hover:border-accent hover:bg-surface-2 disabled:hover:border-accent-ink disabled:hover:bg-surface',
   // Quiet, for Back
   ghost: 'text-ink-2 hover:text-ink hover:bg-surface-2',
 }
@@ -97,7 +97,7 @@ export function Segmented({ value, onChange, options, label, size = 'md' }) {
             aria-checked={active}
             onClick={() => onChange(o.value)}
             className={`rounded-lg font-medium transition-colors duration-150 ${size === 'sm' ? 'px-3 h-8 text-[13px]' : 'px-3.5 h-9 text-sm'} ${
-              active ? 'bg-surface-2 text-ink shadow-sm ring-1 ring-line-strong' : 'text-ink-2 hover:text-ink hover:bg-surface-2'
+              active ? 'bg-surface-2 text-ink shadow-sm ring-1 ring-accent-ink' : 'text-ink-2 hover:text-ink hover:bg-surface-2'
             }`}
           >
             {o.label}

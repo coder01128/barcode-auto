@@ -64,7 +64,7 @@ function DemoCard() {
       </div>
       <div className="grid grid-cols-2 gap-4 items-start">
         <LabelImage layout={layout} row={rows[0]} maxWidth={260} maxHeight={200} className="w-full" />
-        <LabelImage layout={layout} row={rows[1]} maxWidth={260} maxHeight={200} className="w-full mt-6" />
+        <LabelImage layout={layout} row={rows[1]} maxWidth={260} maxHeight={200} className="w-full" />
       </div>
     </div>
   )
@@ -133,13 +133,15 @@ export default function LandingScreen({ onFile, onSample, loading, error }) {
               </p>
             )}
 
-            <p className="mt-5 flex gap-2.5 text-[15px] text-ink-2">
-              <Icon name="info" className="w-5 h-5 mt-0.5" />
-              Barcodes already in your file? We spot them and skip straight to labels.
+            <p className="mt-5 flex items-start gap-3 rounded-xl border border-accent-line bg-accent-soft px-4 py-3.5 text-[16px] font-medium text-ink">
+              <Icon name="info" className="w-5 h-5 mt-0.5 text-accent-ink" strokeWidth={2} />
+              <span>
+                <span className="font-bold">Barcodes already in your file?</span> We spot them and skip straight to labels.
+              </span>
             </p>
 
-            <div className="mt-8 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3">
-              <span className="text-[15px] text-ink-2">No file handy?<span className="sm:hidden"> Try a sample:</span></span>
+            <p className="mt-8 text-[15px] text-ink-2">No file handy? Try a sample:</p>
+            <div className="mt-3 flex flex-col sm:flex-row sm:flex-wrap gap-3">
               {[
                 { key: 'need', label: 'Try a sample without barcodes', short: 'Products without barcodes' },
                 { key: 'have', label: 'Try one with barcodes', short: 'Products with barcodes' },
@@ -149,7 +151,7 @@ export default function LandingScreen({ onFile, onSample, loading, error }) {
                   type="button"
                   onClick={() => onSample(s.key)}
                   disabled={Boolean(loading)}
-                  className="flex items-center justify-between gap-3 whitespace-nowrap h-14 sm:h-12 rounded-xl border border-line-strong bg-surface px-5 text-[16px] sm:text-[15px] font-medium text-ink hover:border-accent hover:bg-surface-2 transition-colors active:scale-[0.98] disabled:opacity-60"
+                  className="flex items-center justify-between gap-3 whitespace-nowrap h-14 sm:h-12 rounded-xl border border-accent-ink bg-surface px-5 text-[16px] sm:text-[15px] font-medium text-ink hover:border-accent hover:bg-surface-2 transition-colors active:scale-[0.98] disabled:opacity-60"
                 >
                   <span className="sm:hidden">{loading === s.key ? 'Loading…' : s.short}</span>
                   <span className="hidden sm:inline">{loading === s.key ? 'Loading…' : s.label}</span>
