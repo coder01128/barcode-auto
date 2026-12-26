@@ -25,28 +25,46 @@ const LINE = ASCENT + DESCENT
 // Wrap text only when that lets the font be clearly bigger than on one line
 const SINGLE_LINE_PREFERENCE = 0.75
 
+// `rows` templates are placed row by row (solveRows / placeRows). A row is one
+// field, or two fields side by side: left-aligned and right-aligned on one
+// baseline. A pair that cannot fit on one line in every row of the job is
+// stacked instead, the same way on every label.
+//
+// `order` lists roles ({ name, price, sku } columns from the caller) to put
+// first. Fields without a role keep the order they were picked in.
 const LAYOUT_TEMPLATES = [
+  {
+    id: 'price-tag',
+    name: 'Price tag',
+    description: 'Big, easy-to-read price. Name and SKU on top, barcode below.',
+    align: 'left',
+    rows: 'price-tag',
+    order: ['name', 'price', 'sku'],
+    largeScale: 1.8,
+    barcodeShare: 0.45,
+  },
   {
     id: 'stacked',
     name: 'Stacked',
-    description: 'Barcode bottom, text stacked above',
+    description: 'SKU, name and price in a list above the barcode. Good for stock rooms.',
     align: 'left',
+    order: ['sku', 'name', 'price'],
   },
   {
     id: 'compact',
     name: 'Compact',
-    description: 'Minimal: barcode + 2 key fields',
+    description: 'Largest barcode, name and price on one line. Best for small labels.',
     align: 'left',
+    rows: 'compact',
+    order: ['name', 'price'],
     maxFields: 2,
-  },
-  {
-    id: 'price-tag',
-    name: 'Price Tag',
-    description: 'Barcode top, price prominent, details below',
-    align: 'center',
-    barcodeOnTop: true,
+    barcodeShare: 0.6,
   },
 ]
+
+const PAIR_GAP = 2 // between the two fields of a side-by-side row, mm
+const MAX_LARGE_SCALE = 4 // a Large field grows up to this many times the base font
+const ROW_GAP_EM = 0.35 // most space added between rows, in em of the row below
 
 // ---------------------------------------------------------------- text widths
 
@@ -113,12 +131,44 @@ const isSingleLine = (cell, maxWidth) =>
 const hasSplitWord = (cell, maxWidth) =>
   cell.paragraphs.some((p) => p.words.some((w) => w.width > maxWidth + EPS))
 
-function makeFields(columns, columnStyles) {
+function makeFields(columns, columnStyles, largeScale = LARGE_SCALE) {
   return columns.map((column) => ({
     column,
     bold: Boolean(columnStyles?.[column]?.isBold),
-    scale: columnStyles?.[column]?.isLarge ? LARGE_SCALE : 1,
+    scale: columnStyles?.[column]?.isLarge ? largeScale : 1,
   }))
+}
+
+/** Fields in the order a template shows them: its roles first, then the rest. */
+function orderFields(template, fields, roles) {
+  if (!template.order || !roles) return fields
+  const first = template.order
+    .map((role) => fields.find((f) => f.column === roles[role]))
+    .filter(Boolean)
+  return [...first, ...fields.filter((f) => !first.includes(f))]
+}
+
+/** Row plan for a `rows` template, as indexes into `fields`. */
+function planRows(template, fields, roles) {
+  const at = (role) => (roles ? fields.findIndex((f) => f.column === roles[role]) : -1)
+  const rows = []
+  const used = new Set()
+  const add = (left, right) => {
+    if (left < 0 && right < 0) return
+    const row = left >= 0 ? { left } : { left: right }
+    if (left >= 0 && right >= 0) row.right = right
+    rows.push(row)
+    used.add(row.left)
+    if (row.right !== undefined) used.add(row.right)
+  }
+  if (template.rows === 'compact') {
+    add(fields.length > 0 ? 0 : -1, fields.length > 1 ? 1 : -1)
+  } else {
+    add(at('name'), at('sku'))
+    if (!used.has(at('price'))) add(at('price'), -1)
+  }
+  fields.forEach((_, i) => { if (!used.has(i)) rows.push({ left: i }) })
+  return rows
 }
 
 // ------------------------------------------------------------ choosing sizes
@@ -275,6 +325,174 @@ function solve(template, fields, cellRows, dims, barcodeType) {
   return null
 }
 
+// ------------------------------------------------------------- row templates
+
+/** Lines a cell takes at this font, wrapped to `width` mm. */
+function cellLines(cell, field, font, width) {
+  const em = font * field.scale * PT_TO_MM
+  return isSingleLine(cell, width / em) ? cell.paragraphs.length : wrapCell(cell, width / em).length
+}
+
+/**
+ * Height of one data row's text, in mm, or Infinity when `paired` is asked
+ * for and a side-by-side row cannot fit on one line.
+ */
+function rowsHeight(plan, fields, cells, font, width, paired) {
+  let h = 0
+  for (const row of plan) {
+    const parts = row.right === undefined ? [row.left] : [row.left, row.right]
+    const filled = parts.filter((i) => cells[i].paragraphs.length > 0)
+    if (paired && filled.length === 2) {
+      const [a, b] = filled
+      const emA = font * fields[a].scale * PT_TO_MM
+      const emB = font * fields[b].scale * PT_TO_MM
+      if (!isSingleLine(cells[a], Infinity) || !isSingleLine(cells[b], Infinity)) return Infinity
+      const w = cells[a].paragraphs[0].width * emA + PAIR_GAP + cells[b].paragraphs[0].width * emB
+      if (w > width + EPS) return Infinity
+      h += LINE * Math.max(emA, emB)
+      continue
+    }
+    for (const i of filled) h += cellLines(cells[i], fields[i], font, width) * LINE * font * fields[i].scale * PT_TO_MM
+  }
+  return h
+}
+
+function solveRows(template, plan, fields, cellRows, dims, barcodeType) {
+  const width = dims.width - SAFE * 2
+  const barcodeW = maxBarcodeWidth(barcodeType, width)
+  if (!(barcodeW > 0) || !(dims.height > 0) || width <= 0) return null
+
+  const usable = dims.height - SAFE * 2
+  const fullBarcodeH = Math.max(
+    MIN_BARCODE_H,
+    Math.min(usable * (template.barcodeShare ?? 0.45), barcodeW * 0.7),
+  )
+  const spaceFor = (barcodeH) => usable - barcodeH - BARCODE_GAP
+  const hasPair = plan.some((r) => r.right !== undefined)
+
+  const finish = (font, barcodeH, paired) => ({
+    font,
+    barcodeH,
+    barcodeY: dims.height - SAFE - barcodeH,
+    textTop: SAFE,
+    textH: spaceFor(barcodeH),
+    rows: plan,
+    paired,
+    columns: [fields.length],
+  })
+
+  if (fields.length === 0) return usable >= fullBarcodeH ? finish(MIN_FONT, fullBarcodeH, false) : null
+
+  const maxFont = Math.max(MIN_FONT, 7 * (dims.height / 30))
+  const fonts = []
+  for (let f = maxFont; f > MIN_FONT; f -= 0.5) fonts.push(Math.round(f * 10) / 10)
+  fonts.push(MIN_FONT)
+
+  const tallest = (font, paired, limit = Infinity) => {
+    let t = 0
+    for (const cells of cellRows) {
+      t = Math.max(t, rowsHeight(plan, fields, cells, font, width, paired))
+      if (t > limit) break
+    }
+    return t
+  }
+  const noSplitWords = (font) => cellRows.every((cells) =>
+    cells.every((cell, i) => !hasSplitWord(cell, width / (font * fields[i].scale * PT_TO_MM))))
+  const space = spaceFor(fullBarcodeH)
+  const fitsAt = (font, paired) =>
+    (font === MIN_FONT || noSplitWords(font)) && tallest(font, paired, space) <= space + EPS
+
+  const stacked = fonts.find((f) => fitsAt(f, false))
+  const paired = hasPair ? fonts.find((f) => fitsAt(f, true)) : undefined
+
+  // Large fields then grow into any space left, so a big label gets a big price
+  const grow = (sizes) => {
+    const large = fields.map((f, i) => (f.scale > 1 ? i : -1)).filter((i) => i >= 0)
+    if (large.length === 0) return sizes
+    const base = fields[large[0]].scale
+    for (let s = MAX_LARGE_SCALE; s > base + EPS; s -= 0.1) {
+      const scaled = fields.map((f) => (f.scale > 1 ? { ...f, scale: Math.round(s * 10) / 10 } : f))
+      const ok = cellRows.every((cells) =>
+        large.every((i) => isSingleLine(cells[i], width / (sizes.font * scaled[i].scale * PT_TO_MM)))
+        && rowsHeight(plan, scaled, cells, sizes.font, width, sizes.paired) <= sizes.textH + EPS)
+      if (ok) return { ...sizes, scales: Object.fromEntries(large.map((i) => [fields[i].column, scaled[i].scale])) }
+    }
+    return sizes
+  }
+
+  if (paired !== undefined && (stacked === undefined || paired >= stacked * SINGLE_LINE_PREFERENCE)) {
+    return grow(finish(paired, fullBarcodeH, true))
+  }
+  if (stacked !== undefined) return grow(finish(stacked, fullBarcodeH, false))
+
+  // Smallest text still does not fit: take height from the barcode
+  const options = [false, ...(hasPair ? [true] : [])]
+    .map((p) => ({ p, h: tallest(MIN_FONT, p) }))
+    .sort((a, b) => a.h - b.h)
+  const best = options[0]
+  const barcodeH = Math.min(fullBarcodeH, usable - BARCODE_GAP - best.h)
+  return barcodeH >= MIN_BARCODE_H ? finish(MIN_FONT, barcodeH, best.p) : null
+}
+
+/** Text elements for a `rows` template, top-packed above the barcode. */
+function placeRows(layout, row) {
+  const { sizes, fields, dimensions: dims } = layout
+  const width = dims.width - SAFE * 2
+  const blocks = []
+  for (const r of sizes.rows) {
+    const parts = (r.right === undefined ? [r.left] : [r.left, r.right])
+      .map((i) => {
+        const field = fields[i]
+        const font = sizes.font * field.scale
+        const em = font * PT_TO_MM
+        const cell = measureCell(row[field.column], field.bold)
+        return { field, font, em, cell }
+      })
+      .filter((p) => p.cell.paragraphs.length > 0)
+    if (parts.length === 0) continue
+    if (sizes.paired && parts.length === 2) {
+      const em = Math.max(parts[0].em, parts[1].em)
+      blocks.push({ kind: 'pair', parts, em, height: LINE * em })
+    } else {
+      parts.forEach((p) => {
+        const lines = wrapCell(p.cell, width / p.em)
+        blocks.push({ kind: 'single', parts: [p], lines, em: p.em, height: lines.length * LINE * p.em })
+      })
+    }
+  }
+
+  const used = blocks.reduce((sum, b) => sum + b.height, 0)
+  const spare = Math.max(0, sizes.textH - used)
+  const elements = []
+  let top = sizes.textTop
+  blocks.forEach((b, index) => {
+    if (index > 0) top += Math.min(spare / blocks.length, ROW_GAP_EM * b.em)
+    const text = (p, line, x, y) => elements.push({
+      type: 'text',
+      column: p.field.column,
+      text: line.text,
+      x,
+      y,
+      width: line.width * p.em,
+      fontSize: p.font,
+      fontWeight: p.field.bold ? 'bold' : 'normal',
+    })
+    if (b.kind === 'pair') {
+      const baseline = top + ASCENT * b.em
+      const [l, r] = b.parts
+      const lLine = { text: l.cell.paragraphs[0].text, width: l.cell.paragraphs[0].width }
+      const rLine = { text: r.cell.paragraphs[0].text, width: r.cell.paragraphs[0].width }
+      text(l, lLine, SAFE, baseline)
+      text(r, rLine, SAFE + width - rLine.width * r.em, baseline)
+    } else {
+      const p = b.parts[0]
+      b.lines.forEach((line, i) => text(p, line, SAFE, top + ASCENT * p.em + i * LINE * p.em))
+    }
+    top += b.height
+  })
+  return elements
+}
+
 /** Fewest fields to drop so the rest fits, last-picked first. */
 function findFieldsToRemove(fields, tryFields, heightOf) {
   let remaining = [...fields]
@@ -298,8 +516,8 @@ function findFieldsToRemove(fields, tryFields, heightOf) {
  *
  * `badBarcode` is the first value that cannot be drawn as a barcode, or null.
  */
-export function generateLayouts({ fields, barcodeCol, barcodeType, columnStyles, dimensions, rows }) {
-  const allFields = makeFields((fields ?? []).filter((f) => f !== barcodeCol), columnStyles)
+export function generateLayouts({ fields, barcodeCol, barcodeType, columnStyles, dimensions, rows, roles }) {
+  const columns = (fields ?? []).filter((f) => f !== barcodeCol)
   const cache = new Map()
   const cellFor = (row, field) => {
     const value = String(row[field.column] ?? '')
@@ -312,10 +530,14 @@ export function generateLayouts({ fields, barcodeCol, barcodeType, columnStyles,
   const badBarcode = badRow ? String(badRow[barcodeCol] ?? '') : null
 
   return LAYOUT_TEMPLATES.map((template) => {
+    const allFields = orderFields(template, makeFields(columns, columnStyles, template.largeScale), roles)
     const shown = (list) => list.slice(0, template.maxFields ?? list.length)
     const trySolve = (list) => {
       const used = shown(list)
-      return solve(template, used, rows.map((r) => used.map((f) => cellFor(r, f))), dimensions, barcodeType)
+      const cellRows = rows.map((r) => used.map((f) => cellFor(r, f)))
+      return template.rows
+        ? solveRows(template, planRows(template, used, roles), used, cellRows, dimensions, barcodeType)
+        : solve(template, used, cellRows, dimensions, barcodeType)
     }
 
     const sizes = trySolve(allFields)
@@ -324,7 +546,7 @@ export function generateLayouts({ fields, barcodeCol, barcodeType, columnStyles,
       name: template.name,
       description: template.description,
       align: template.align,
-      fields: shown(allFields),
+      fields: shown(allFields).map((f) => (sizes?.scales?.[f.column] ? { ...f, scale: sizes.scales[f.column] } : f)),
       barcodeCol,
       barcodeType,
       dimensions,
@@ -354,6 +576,7 @@ export function generateLayouts({ fields, barcodeCol, barcodeType, columnStyles,
 export function layoutLabel(layout, row) {
   const { sizes, fields, dimensions: dims, align } = layout
   if (!sizes) return []
+  if (sizes.rows) return [...placeRows(layout, row), ...barcodeFor(layout, row)]
 
   const elements = []
   const width = columnWidth(dims, sizes.columns.length)
@@ -398,6 +621,11 @@ export function layoutLabel(layout, row) {
     })
   })
 
+  return [...elements, ...barcodeFor(layout, row)]
+}
+
+function barcodeFor(layout, row) {
+  const { sizes, dimensions: dims } = layout
   const barcode = layoutBarcode({
     value: row[layout.barcodeCol],
     type: layout.barcodeType,
@@ -406,6 +634,8 @@ export function layoutLabel(layout, row) {
     boxWidth: dims.width - SAFE * 2,
     labelWidth: dims.width,
   })
-  if (barcode) elements.push(barcode)
-  return elements
+  return barcode ? [barcode] : []
 }
+
+/** Template ids in the order the app offers them. */
+export const LAYOUT_IDS = LAYOUT_TEMPLATES.map((t) => t.id)

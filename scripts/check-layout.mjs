@@ -37,6 +37,8 @@ const STYLES = {
   'large + bold': { 'RETAIL PRICE': { isLarge: true, isBold: true }, SIZE: { isLarge: true } },
 }
 
+const ROLES = { none: undefined, roles: { name: 'PRODUCT NAME', price: 'RETAIL PRICE', sku: 'SKU' } }
+
 const doc = new jsPDF({ unit: 'mm' })
 function box(el) {
   if (el.type === 'barcode') return { name: 'barcode', l: el.x, r: el.x + el.width, t: el.y, b: el.y + el.height }
@@ -85,22 +87,24 @@ for (const size of SIZES) {
     for (const [valueName, values] of Object.entries(VALUES)) {
       for (const [styleName, columnStyles] of Object.entries(STYLES)) {
         for (const [barcodeType, codes] of Object.entries(BARCODES)) {
+         for (const [roleName, roles] of Object.entries(ROLES)) {
           const rows = values.map((v, i) => ({ ...v, BARCODE: codes[i] }))
           const layouts = generateLayouts({
             fields: [...COLUMNS.slice(0, count), 'BARCODE'],
-            barcodeCol: 'BARCODE', barcodeType, columnStyles, rows,
+            barcodeCol: 'BARCODE', barcodeType, columnStyles, rows, roles,
             dimensions: { width: size[0], height: size[1] },
           })
           for (const layout of layouts) {
-            const name = `${size.join('x')} ${layout.id} ${count} fields, ${valueName}, ${styleName}, ${barcodeType}`
+            const name = `${size.join('x')} ${layout.id} ${count} fields, ${valueName}, ${styleName}, ${barcodeType}, ${roleName}`
             checked++
             if (layout.fits) {
               rows.forEach((row) => check(name, layout, row, size))
               continue
             }
             if (!layout.removeFields?.length) failures.push(`${name}: warning names no fields`)
-            if (barcodeType === 'ean13') warnings.push(`${name}: remove ${layout.removeFields?.join(', ')}`)
+            if (barcodeType === 'ean13' && !roles) warnings.push(`${name}: remove ${layout.removeFields?.join(', ')}`)
           }
+         }
         }
       }
     }
