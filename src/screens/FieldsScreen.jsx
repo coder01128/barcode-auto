@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import ActionBar, { ACTION_BAR_SPACE } from '../components/ActionBar'
 import { Icon } from '../components/icons'
 import { LabelImage, LiveDot, Pager, Stage, StageProblem } from '../components/LabelStage'
@@ -54,21 +54,37 @@ function FieldOrderList({ order, hidden, styles, onStyle, onReorder, barcodeCol 
   const onPointerDown = (e, col) => {
     if (e.button !== undefined && e.button !== 0) return
     e.preventDefault()
-    e.currentTarget.setPointerCapture?.(e.pointerId)
     setDragging(col)
   }
-  const onPointerMove = (e, col) => {
-    if (dragging !== col) return
-    // New spot: after every other row whose middle is above the pointer
-    const index = order
-      .filter((c) => c !== col)
-      .filter((c) => {
-        const r = rowsRef.current[c]?.getBoundingClientRect()
-        return r && r.top + r.height / 2 < e.clientY
-      }).length
-    moveTo(col, index)
-  }
-  const endDrag = () => setDragging(null)
+
+  // While dragging, follow the pointer on the whole window. Moving a row down
+  // moves its element in the page, and the browser drops any pointer capture
+  // on a moved element, so listening on the handle alone stops after one step.
+  const latest = useRef(null)
+  useEffect(() => { latest.current = { order, moveTo } })
+  useEffect(() => {
+    if (!dragging) return undefined
+    const onMove = (e) => {
+      const { order: current, moveTo: move } = latest.current
+      // New spot: after every other row whose middle is above the pointer
+      const index = current
+        .filter((c) => c !== dragging)
+        .filter((c) => {
+          const r = rowsRef.current[c]?.getBoundingClientRect()
+          return r && r.top + r.height / 2 < e.clientY
+        }).length
+      move(dragging, index)
+    }
+    const onEnd = () => setDragging(null)
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onEnd)
+    window.addEventListener('pointercancel', onEnd)
+    return () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onEnd)
+      window.removeEventListener('pointercancel', onEnd)
+    }
+  }, [dragging])
 
   const onKeyDown = (e, col) => {
     const i = order.indexOf(col)
@@ -92,9 +108,6 @@ function FieldOrderList({ order, hidden, styles, onStyle, onReorder, barcodeCol 
               aria-label={`Move ${columnLabel(c)}. Use the up and down arrow keys.`}
               title="Drag to reorder"
               onPointerDown={(e) => onPointerDown(e, c)}
-              onPointerMove={(e) => onPointerMove(e, c)}
-              onPointerUp={endDrag}
-              onPointerCancel={endDrag}
               onKeyDown={(e) => onKeyDown(e, c)}
               className={`flex h-10 w-8 shrink-0 items-center justify-center rounded-md text-ink-2 hover:text-ink hover:bg-surface-2 touch-none ${
                 dragging === c ? 'cursor-grabbing' : 'cursor-grab'
@@ -166,9 +179,15 @@ export default function FieldsScreen({
               headerRight={<Pager index={index} count={rows.length} onChange={setIndex} />}
               bodyClass="min-h-[240px] lg:min-h-[560px]"
               footer={(
-                <p className="text-sm text-ink-2 text-center">
-                  {width} × {height} mm label · <TextButton onClick={onChangeSize}>Change size</TextButton>
-                </p>
+                <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+                  <p className="text-[17px] text-ink">
+                    <span className="text-ink-2">Label size</span>{' '}
+                    <span className="font-bold tabular">{width} × {height} mm</span>
+                  </p>
+                  <Button variant="secondary" onClick={onChangeSize}>
+                    <Icon name="ruler" className="w-4 h-4" strokeWidth={2} /> Change size
+                  </Button>
+                </div>
               )}
             >
               {problem ? <StageProblem>{problem}</StageProblem> : row && <LabelImage layout={layout} row={row} maxWidth={440} maxHeight={380} />}
