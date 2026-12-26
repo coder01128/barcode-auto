@@ -1,4 +1,6 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
+import { SHEET_PRESETS, sheetProblem } from '../utils/labelSheet'
+import SheetSettings from './SheetSettings'
 
 const DIM_SAVE_KEY = 'barcodeAuto_dimensions'
 
@@ -11,10 +13,30 @@ const PRESETS = [
   { label: 'Shipping 100×70mm', w: 100, h: 70, gap: 5 },
 ]
 
-export default function DimensionInput({ onConfirm, onBack }) {
-  const [width, setWidth] = useState(40)
-  const [height, setHeight] = useState(30)
-  const [gap, setGap] = useState(3)
+const DEFAULT_SHEET = SHEET_PRESETS.find((p) => p.label.width === 63.5 && p.sheet.rows === 7)
+
+function loadDefaults() {
+  try {
+    return JSON.parse(localStorage.getItem(DIM_SAVE_KEY)) ?? {}
+  } catch {
+    return {}
+  }
+}
+
+/** `initial` is the size already chosen for this job, so going back keeps a sheet setup. */
+export default function DimensionInput({ initial, onConfirm, onBack }) {
+  const [saved] = useState(loadDefaults)
+  const [width, setWidth] = useState(saved.labelWidth || 40)
+  const [height, setHeight] = useState(saved.labelHeight || 30)
+  const [gap, setGap] = useState(typeof saved.labelGap === 'number' ? saved.labelGap : 3)
+
+  const [useSheet, setUseSheet] = useState(initial ? Boolean(initial.sheet) : Boolean(saved.useSheet))
+  const [sticker, setSticker] = useState(() => {
+    if (initial?.sheet) return { label: { width: initial.width, height: initial.height }, sheet: initial.sheet }
+    const { label, sheet } = saved.sticker?.label && saved.sticker?.sheet ? saved.sticker : DEFAULT_SHEET
+    return { label, sheet: { ...sheet, startAt: 1 } }
+  })
+  const canContinue = !useSheet || !sheetProblem(sticker.label, sticker.sheet)
 
   function handlePreset(p) {
     setWidth(p.w)
@@ -22,29 +44,50 @@ export default function DimensionInput({ onConfirm, onBack }) {
     setGap(p.gap)
   }
 
-  useEffect(() => {
-    const saved = localStorage.getItem(DIM_SAVE_KEY)
-    if (saved) {
-      try {
-        const p = JSON.parse(saved)
-        if (p.labelWidth) setWidth(p.labelWidth)
-        if (p.labelHeight) setHeight(p.labelHeight)
-        if (typeof p.labelGap === 'number') setGap(p.labelGap)
-      } catch {}
-    }
-  }, [])
-
   function saveDefaults() {
     localStorage.setItem(DIM_SAVE_KEY, JSON.stringify({
       labelWidth: width,
       labelHeight: height,
       labelGap: gap,
+      useSheet,
+      sticker,
     }))
+  }
+
+  function confirm() {
+    onConfirm(useSheet ? { ...sticker.label, sheet: sticker.sheet } : { width, height, gap })
   }
 
   return (
     <div className="space-y-6">
       <h2 className="text-xl font-bold">Label dimensions</h2>
+
+      <div>
+        <h3 id="print-on" className="font-semibold mb-2 dark:text-[#E8E8E8]">What are you printing on?</h3>
+        <div role="group" aria-labelledby="print-on" className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {[
+            { sheet: false, name: 'Label roll', detail: 'Label printer, one label at a time' },
+            { sheet: true, name: 'A4 sticker sheet', detail: 'Ordinary printer, many stickers per page' },
+          ].map((o) => (
+            <button
+              key={o.name}
+              onClick={() => setUseSheet(o.sheet)}
+              aria-pressed={useSheet === o.sheet}
+              className={`p-3 text-left rounded-lg border-2 border-[#FFD700] transition-all duration-200 active:scale-[0.98] ${
+                useSheet === o.sheet ? 'bg-[#FFD700] text-[#2D2D2D]' : 'hover:bg-[#FFD700]/20 dark:text-neutral-200'
+              }`}
+            >
+              <span className="block font-bold">{o.name}</span>
+              <span className="block text-sm">{o.detail}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {useSheet ? (
+        <SheetSettings label={sticker.label} sheet={sticker.sheet} onChange={(label, sheet) => setSticker({ label, sheet })} />
+      ) : (
+      <>
 
       <div className="bg-white dark:bg-neutral-800 rounded-lg shadow-sm border border-neutral-200 dark:border-neutral-700 p-4">
         <h3 className="font-semibold mb-3 text-sm text-neutral-600 dark:text-neutral-400">Common sizes</h3>
@@ -77,7 +120,7 @@ export default function DimensionInput({ onConfirm, onBack }) {
             <input
               type="number"
               min={10}
-              max={200}
+              max={300}
               value={width}
               onChange={(e) => setWidth(Number(e.target.value))}
               className="w-full p-2 border rounded-lg text-sm dark:bg-neutral-700 dark:border-neutral-600 dark:text-neutral-200"
@@ -159,6 +202,9 @@ export default function DimensionInput({ onConfirm, onBack }) {
         </p>
       </div>
 
+      </>
+      )}
+
       <div className="flex items-center gap-3">
         <button onClick={saveDefaults} className="px-4 py-1.5 text-sm font-medium rounded-full border border-accent bg-white dark:bg-[#1C1C1C] text-[var(--color-accent-text)] flex items-center gap-1.5 hover:bg-accent/10 dark:hover:bg-accent/20 transition-all duration-200 active:scale-[0.97]">
           <svg fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3.5 h-3.5">
@@ -171,8 +217,11 @@ export default function DimensionInput({ onConfirm, onBack }) {
             Back
           </button>
           <button
-            onClick={() => onConfirm({ width, height, gap })}
-            className="px-6 py-2 bg-accent text-white rounded-lg font-medium hover:bg-[#d96c1e] hover:shadow-md transition-all duration-200 active:scale-[0.97]"
+            onClick={confirm}
+            disabled={!canContinue}
+            className={`px-6 py-2 rounded-lg font-medium transition-all duration-200 ${
+              canContinue ? 'bg-accent text-white hover:bg-[#d96c1e] hover:shadow-md active:scale-[0.97]' : 'bg-neutral-300 dark:bg-neutral-600 text-neutral-500 dark:text-neutral-400 cursor-not-allowed'
+            }`}
           >
             Next: Choose layout
           </button>

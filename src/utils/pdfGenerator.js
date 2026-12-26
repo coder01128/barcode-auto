@@ -1,94 +1,80 @@
 import { jsPDF } from 'jspdf'
-import JsBarcode from 'jsbarcode'
-import { scaleLayoutToLabel, autoScaleContent } from './layoutEngine'
+import { layoutLabel } from './layoutEngine'
+import { renderBarcode } from './barcodeRender'
+import { A4, stickerPosition, stickersPerSheet } from './labelSheet'
 
-export function generateLabelPdf({ rows, barcodeCol, barcodeType, layout, dimensions, qtyCol, useQty }) {
-  const { width, height } = dimensions
+function copiesOf(row, qtyCol, useQty) {
+  return qtyCol && useQty ? Math.max(0, parseInt(row[qtyCol], 10) || 1) : 1
+}
 
-  // Scale layout to actual label dimensions
-  const scaledLayout = scaleLayoutToLabel(layout, dimensions)
-  const { elements, fits } = autoScaleContent(scaledLayout, dimensions)
+/** How many labels a job prints, quantities included. */
+export function countLabels(rows, qtyCol, useQty) {
+  return rows.reduce((sum, row) => sum + copiesOf(row, qtyCol, useQty), 0)
+}
 
-  const doc = new jsPDF({
-    orientation: width >= height ? 'landscape' : 'portrait',
-    unit: 'mm',
-    format: [width, height],
-  })
+/** One entry per label to print, in spreadsheet order, up to maxLabels. */
+function expandRows(rows, qtyCol, useQty, maxLabels) {
+  const expanded = []
+  for (const row of rows) {
+    const copies = copiesOf(row, qtyCol, useQty)
+    for (let i = 0; i < copies; i++) {
+      if (expanded.length >= maxLabels) return expanded
+      expanded.push(row)
+    }
+  }
+  return expanded
+}
 
-  // Expand rows by QTY if enabled
-  let expandedRows = rows
-  if (qtyCol && useQty) {
-    expandedRows = []
-    rows.forEach((row) => {
-      const qty = parseInt(row[qtyCol], 10) || 1
-      for (let i = 0; i < qty; i++) {
-        expandedRows.push(row)
-      }
-    })
+export function generateLabelPdf({ rows, layout, qtyCol, useQty, maxLabels = Infinity }) {
+  if (!layout.fits) {
+    throw new Error('The text does not fit this label. Go back and remove some fields.')
   }
 
-  // Blank calibration page (page 1)
-  doc.addPage([width, height])
+  const { width, height, sheet } = layout.dimensions
+  const page = sheet ? A4 : { width, height }
+  const doc = new jsPDF({
+    orientation: page.width >= page.height ? 'landscape' : 'portrait',
+    unit: 'mm',
+    format: [page.width, page.height],
+  })
 
-  // Label pages
-  expandedRows.forEach((row) => {
-    doc.addPage([width, height])
+  const expandedRows = expandRows(rows, qtyCol, useQty, maxLabels)
+
+  // On a roll, page 1 is the blank calibration page. Sheets have none: it would waste stickers.
+  let previousRow = null
+  let elements = []
+  let barcodeImage = null
+
+  expandedRows.forEach((row, index) => {
+    if (row !== previousRow) {
+      elements = layoutLabel(layout, row)
+      const barcode = elements.find((el) => el.type === 'barcode')
+      if (!barcode) {
+        throw new Error(`No barcode can be made from "${row[layout.barcodeCol] ?? ''}". Fix or exclude that row.`)
+      }
+      barcodeImage = renderBarcode(barcode)
+      previousRow = row
+    }
+
+    let origin = { x: 0, y: 0 }
+    if (sheet) {
+      const slot = (sheet.startAt - 1 + index) % stickersPerSheet(sheet)
+      if (slot === 0 && index > 0) doc.addPage([page.width, page.height])
+      origin = stickerPosition(layout.dimensions, sheet, slot)
+    } else {
+      doc.addPage([page.width, page.height])
+    }
 
     elements.forEach((el) => {
       if (el.type === 'text') {
-        const text = String(row[el.column] ?? '')
         doc.setFontSize(el.fontSize)
-        doc.setFont('helvetica', el.fontWeight === 'bold' ? 'bold' : 'normal')
-        const lines = doc.splitTextToSize(text, el.width)
-        doc.text(lines, el.x, el.y + el.fontSize * 0.35)
-      } else if (el.type === 'barcode') {
-        const barcodeValue = String(row[barcodeCol] ?? '')
-        if (barcodeValue) {
-          try {
-            const canvas = document.createElement('canvas')
-            const scaleFactor = 8
-            canvas.width = Math.round(el.width * scaleFactor * 3)
-            canvas.height = Math.round(el.height * scaleFactor * 3)
-
-            JsBarcode(canvas, barcodeValue, {
-              format: getJsBarcodeFormat(barcodeType),
-              width: 3,
-              height: Math.round((el.height * 0.75) * scaleFactor),
-              displayValue: true,
-              fontSize: 5 * scaleFactor,
-              textMargin: 1 * scaleFactor,
-              margin: 1 * scaleFactor,
-              background: '#ffffff',
-              lineColor: '#000000',
-            })
-            const dataUrl = canvas.toDataURL('image/png', 1.0)
-            doc.addImage(dataUrl, 'PNG', el.x, el.y, el.width, el.height)
-          } catch (e) {
-            // Validation should stop bad values before they reach here.
-            // If this fires, the gate missed something — make it loud in dev.
-            console.error(`Barcode render failed for "${barcodeValue}" (${barcodeType}):`, e)
-            doc.setFontSize(10)
-            doc.text(barcodeValue, el.x, el.y + 15)
-          }
-        }
+        doc.setFont('helvetica', el.fontWeight)
+        doc.text(el.text, origin.x + el.x, origin.y + el.y)
+      } else {
+        doc.addImage(barcodeImage, 'PNG', origin.x + el.x, origin.y + el.y, el.width, el.height, undefined, 'FAST')
       }
     })
   })
 
-  // Remove empty page created by constructor (page 1), calibration stays as page 1
-  if (doc.getNumberOfPages() > 1) {
-    doc.deletePage(1)
-  }
-
-  return { doc, labelCount: expandedRows.length, rowCount: rows.length, fits }
-}
-
-function getJsBarcodeFormat(format) {
-  const map = {
-    ean13: 'EAN13',
-    upca: 'UPC-A',
-    code128: 'CODE128',
-    code39: 'CODE39',
-  }
-  return map[format] || 'CODE128'
+  return { doc, labelCount: expandedRows.length, rowCount: rows.length }
 }
