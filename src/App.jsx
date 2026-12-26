@@ -181,7 +181,7 @@ export default function App() {
     const path = existing ? 'has barcodes' : 'needs barcodes'
     track('path_chosen', { path })
     const cfg = existing
-      ? { mode: 'existing', existingCol: existing, format: guessFormat(rows.map((r) => r[existing])) }
+      ? { mode: 'existing', existingCol: existing, format: guessFormat(rows.map((r) => r[existing])), guessed: true }
       : { mode: 'generate', sourceCol: detectSourceCol(headers, rows), format: 'ean13' }
     // Files that already have barcodes skip the Barcodes step
     applyConfig(cfg, rows, { fromLoad: true, next: existing ? STEP.fields : STEP.barcodes })
@@ -523,6 +523,9 @@ export default function App() {
             layout={activeLayout}
             rows={printRows}
             onChangeSize={() => goTo(STEP.size)}
+            barcode={bc}
+            barcodeHeaders={data.headers}
+            onChangeBarcode={(cfg) => applyConfig(cfg, data.rows, { next: cfg.mode === 'generate' ? STEP.barcodes : undefined })}
             onBack={() => goTo(STEP.barcodes)}
             onContinue={() => {
               track('columns_chosen', { format: bc.format, columns: fields.length + 1 })

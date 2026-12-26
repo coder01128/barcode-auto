@@ -257,7 +257,7 @@ export default function ValidationGate({ result, symbology, onProceed, onCancel 
               onClick={onCancel}
               className="px-4 py-2 text-sm border border-neutral-300 dark:border-neutral-600 rounded-lg font-medium hover:bg-neutral-50 dark:hover:bg-neutral-700 dark:text-neutral-200 transition-all duration-200 active:scale-[0.97]"
             >
-              Back to columns
+              Cancel
             </button>
             {fixableCount > 0 && (
               <button

@@ -2,7 +2,9 @@ import { useState } from 'react'
 import ActionBar, { ACTION_BAR_SPACE } from '../components/ActionBar'
 import { Icon } from '../components/icons'
 import { LabelImage, LiveDot, Pager, Stage, StageProblem } from '../components/LabelStage'
+import BarcodeChangeModal from '../components/BarcodeChangeModal'
 import { Button, Card, Segmented, TextButton, Toggle } from '../components/ui'
+import { BARCODE_TYPES, barcodeTypeName } from '../utils/barcodeUtils'
 import { columnLabel } from '../utils/fieldRoles'
 import { fitMessage } from '../utils/fitMessage'
 
@@ -34,8 +36,12 @@ export default function FieldsScreen({
   columns, barcodeCol, selected, styles, onToggle, onStyle,
   qtyCol, useQty, onUseQty, rowCount, totalLabels,
   layout, rows, onChangeSize, onBack, onContinue,
+  barcode, barcodeHeaders, onChangeBarcode,
 }) {
   const [index, setIndex] = useState(0)
+  const [changing, setChanging] = useState(false)
+  const fromFile = barcode?.mode === 'existing'
+  const typeInfo = BARCODE_TYPES.find((t) => t.id === barcode?.format)
   const row = rows[Math.min(index, rows.length - 1)]
   const unselected = columns.filter((c) => !selected.includes(c))
   const problem = fitMessage(layout, columnLabel)
@@ -67,6 +73,24 @@ export default function FieldsScreen({
               <h1 className="text-[28px] sm:text-4xl font-bold tracking-tight text-ink">What goes on the label?</h1>
               <p className="mt-1.5 text-[15px] sm:text-lg text-ink-2">Tap to add or remove. The preview updates as you go.</p>
             </div>
+
+            {fromFile && (
+              <Card className="p-5 flex flex-wrap items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <h2 className="text-[15px] font-semibold text-ink-2">Barcode type</h2>
+                  <p className="mt-1 text-[18px] font-semibold text-ink">
+                    {barcodeTypeName(barcode.format)}
+                    {typeInfo && <span className="font-normal text-ink-2"> · {typeInfo.description}</span>}
+                  </p>
+                  <p className="mt-0.5 text-sm text-ink-2">
+                    {barcode.guessed
+                      ? <>We picked this from the numbers in your &ldquo;{columnLabel(barcodeCol)}&rdquo; column. Check it matches your packaging.</>
+                      : <>Printing the numbers in your &ldquo;{columnLabel(barcodeCol)}&rdquo; column.</>}
+                  </p>
+                </div>
+                <Button variant="secondary" onClick={() => setChanging(true)}>Change type</Button>
+              </Card>
+            )}
 
             <Card className="p-5">
               <h2 className="mb-4 text-[15px] font-semibold text-ink-2">Columns from your file</h2>
@@ -116,6 +140,15 @@ export default function FieldsScreen({
           Continue <Icon name="arrowRight" className="w-5 h-5" strokeWidth={2.25} />
         </Button>
       </ActionBar>
+
+      {changing && (
+        <BarcodeChangeModal
+          config={barcode}
+          headers={barcodeHeaders}
+          onClose={() => setChanging(false)}
+          onApply={(cfg) => { setChanging(false); onChangeBarcode(cfg) }}
+        />
+      )}
     </>
   )
 }
