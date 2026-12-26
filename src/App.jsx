@@ -15,7 +15,7 @@ import { SHEET_PRESETS, sheetProblem, sheetsNeeded, stickersPerSheet } from './u
 import { findDuplicateGroups, validateBarcodeData } from './utils/barcodeValidator'
 import { generateAllBarcodes } from './utils/barcodeGenerator'
 import { detectBarcodeColumn } from './utils/detectBarcodeColumn'
-import { IN_STORE_PREFIX, barcodeTypeName } from './utils/barcodeUtils'
+import { BARCODE_TYPES, IN_STORE_PREFIX, barcodeTypeName } from './utils/barcodeUtils'
 import { generateLayouts, LAYOUT_IDS } from './utils/layoutEngine'
 import { downloadXlsx, loadSample, readFile } from './utils/loadSpreadsheet'
 import {
@@ -29,6 +29,8 @@ const SPLASH_KEY = 'barcodeAuto_splashDismissed'
 const COL_SAVE_KEY = 'barcodeAuto_columns'
 const DIM_SAVE_KEY = 'barcodeAuto_dimensions'
 const LAYOUT_SAVE_KEY = 'barcodeAuto_layout'
+// Remembered barcode type for each path: { generate: 'ean13', existing: 'upca' }
+const FORMAT_SAVE_KEY = 'barcodeAuto_format'
 
 const SAMPLES = {
   need: { file: 'sample-need-barcodes.csv', path: 'needs barcodes' },
@@ -183,9 +185,21 @@ export default function App() {
 
     const path = existing ? 'has barcodes' : 'needs barcodes'
     track('path_chosen', { path })
-    const cfg = existing
-      ? { mode: 'existing', existingCol: existing, format: guessFormat(rows.map((r) => r[existing])), guessed: true }
-      : { mode: 'generate', sourceCol: detectSourceCol(headers, rows), format: 'ean13' }
+    // Barcode type: the remembered one when it suits this file, otherwise
+    // EAN-13 for made barcodes, or the type the file's numbers look like
+    const savedFormats = readJson(FORMAT_SAVE_KEY) ?? {}
+    let cfg
+    if (existing) {
+      const values = rows.map((r) => String(r[existing] ?? ''))
+      const keep = BARCODE_TYPES.some((t) => t.id === savedFormats.existing)
+        && validateBarcodeData(values, savedFormats.existing).blocked.length === 0
+      cfg = keep
+        ? { mode: 'existing', existingCol: existing, format: savedFormats.existing }
+        : { mode: 'existing', existingCol: existing, format: guessFormat(values), guessed: true }
+    } else {
+      const keep = BARCODE_TYPES.some((t) => t.id === savedFormats.generate && t.canGenerate)
+      cfg = { mode: 'generate', sourceCol: detectSourceCol(headers, rows), format: keep ? savedFormats.generate : 'ean13' }
+    }
     // Files that already have barcodes skip the Barcodes step
     applyConfig(cfg, rows, { fromLoad: true, next: existing ? STEP.fields : STEP.barcodes })
     return path
@@ -345,6 +359,32 @@ export default function App() {
     setSelected((list) => [...order.filter((c) => list.includes(c)), ...list.filter((c) => !order.includes(c))])
     setCustomOrder(true)
   }, [])
+
+  const [savedFormats, setSavedFormats] = useState(() => readJson(FORMAT_SAVE_KEY) ?? {})
+  const rememberFormat = useCallback((mode, format) => {
+    setSavedFormats((all) => {
+      const next = { ...all }
+      if (format) next[mode] = format
+      else delete next[mode]
+      writeJson(FORMAT_SAVE_KEY, next)
+      return next
+    })
+  }, [])
+
+  /** A new barcode type from the picker. Runs the same checks as any barcode change. */
+  const changeFormat = useCallback((format) => {
+    if (!bc || !data || format === bc.format) return
+    if (savedFormats[bc.mode]) rememberFormat(bc.mode, format)
+    applyConfig({ ...bc, format, guessed: false }, data.rows)
+  }, [bc, data, savedFormats, rememberFormat, applyConfig])
+
+  const typePicker = bc && {
+    value: bc.format,
+    detected: bc.mode === 'existing' && data ? guessFormat(data.rows.map((r) => String(r[bc.existingCol] ?? ''))) : null,
+    remember: savedFormats[bc.mode] === bc.format,
+    onChange: changeFormat,
+    onRemember: (on) => rememberFormat(bc.mode, on ? bc.format : null),
+  }
 
   const saveSettings = useCallback(() => {
     writeJson(COL_SAVE_KEY, { selectedColumns: fields, customOrder, barcodeCol, barcodeType: bc?.format, useQty, styles })
@@ -510,6 +550,7 @@ export default function App() {
             code39Stripped={job.code39Stripped}
             pendingIssues={pendingIssues}
             onApplyConfig={(cfg) => applyConfig(cfg, data.rows)}
+            typePicker={typePicker}
             onReviewIssues={() => reviewIssues(undefined)}
             onDownloadXlsx={handleDownloadXlsx}
             onBack={() => setStep(STEP.upload)}
@@ -535,6 +576,7 @@ export default function App() {
             rows={printRows}
             onChangeSize={() => goTo(STEP.size)}
             barcode={bc}
+            typePicker={typePicker}
             barcodeHeaders={data.headers}
             onChangeBarcode={(cfg) => applyConfig(cfg, data.rows, { next: cfg.mode === 'generate' ? STEP.barcodes : undefined })}
             onBack={() => goTo(STEP.barcodes)}

@@ -4,7 +4,7 @@ import { Icon } from '../components/icons'
 import { LabelImage, LiveDot, Pager, Stage, StageProblem } from '../components/LabelStage'
 import BarcodeChangeModal from '../components/BarcodeChangeModal'
 import { Button, Card, Segmented, TextButton, Toggle } from '../components/ui'
-import { BARCODE_TYPES, barcodeTypeName } from '../utils/barcodeUtils'
+import BarcodeTypePicker from '../components/BarcodeTypePicker'
 import { columnLabel } from '../utils/fieldRoles'
 import { fitMessage } from '../utils/fitMessage'
 
@@ -125,12 +125,11 @@ export default function FieldsScreen({
   columns, barcodeCol, selected, styles, onToggle, onStyle, onReorder,
   qtyCol, useQty, onUseQty, rowCount, totalLabels,
   layout, rows, onChangeSize, onBack, onContinue,
-  barcode, barcodeHeaders, onChangeBarcode,
+  barcode, typePicker, barcodeHeaders, onChangeBarcode,
 }) {
   const [index, setIndex] = useState(0)
   const [changing, setChanging] = useState(false)
   const fromFile = barcode?.mode === 'existing'
-  const typeInfo = BARCODE_TYPES.find((t) => t.id === barcode?.format)
   const row = rows[Math.min(index, rows.length - 1)]
   const unselected = columns.filter((c) => !selected.includes(c))
   // Top to bottom as the label prints them; fields this layout leaves out go last
@@ -141,10 +140,25 @@ export default function FieldsScreen({
   const { width, height } = layout.dimensions
   const labels = `${totalLabels} label${totalLabels === 1 ? '' : 's'}`
 
+  // Files with barcodes: the type is checked here. Phones see it before the preview.
+  const typeSection = fromFile && (
+              <section aria-label="Barcode type" className="rounded-2xl border-2 border-accent-line bg-surface p-5">
+                <h2 className="text-xl font-bold tracking-tight text-ink">Check your barcode type</h2>
+                <p className="mt-1 mb-4 text-[15px] text-ink-2">
+                  {barcode.guessed
+                    ? <>We picked the type your numbers look like, from your &ldquo;{columnLabel(barcodeCol)}&rdquo; column. Check it matches your packaging.</>
+                    : <>Printing the numbers in your &ldquo;{columnLabel(barcodeCol)}&rdquo; column.</>}
+                  {' '}<TextButton onClick={() => setChanging(true)}>Change column</TextButton>
+                </p>
+                <BarcodeTypePicker mode="existing" columns="grid-cols-1 sm:grid-cols-2" {...typePicker} />
+              </section>
+  )
+
   return (
     <>
       <div className={`mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 pt-6 sm:pt-10 ${ACTION_BAR_SPACE}`}>
         <div className="grid gap-6 lg:gap-10 lg:grid-cols-[1fr_1fr] items-start">
+          {fromFile && <div className="lg:hidden">{typeSection}</div>}
           {/* Preview first on phones, right-hand side on wide screens */}
           <div className="lg:order-2 lg:sticky lg:top-24">
             <Stage
@@ -167,23 +181,7 @@ export default function FieldsScreen({
               <p className="mt-1.5 text-[15px] sm:text-lg text-ink-2">Tap to add or remove. The preview updates as you go.</p>
             </div>
 
-            {fromFile && (
-              <Card className="p-5 flex flex-wrap items-center justify-between gap-4">
-                <div className="min-w-0">
-                  <h2 className="text-[15px] font-semibold text-ink-2">Barcode type</h2>
-                  <p className="mt-1 text-[18px] font-semibold text-ink">
-                    {barcodeTypeName(barcode.format)}
-                    {typeInfo && <span className="font-normal text-ink-2"> · {typeInfo.description}</span>}
-                  </p>
-                  <p className="mt-0.5 text-sm text-ink-2">
-                    {barcode.guessed
-                      ? <>We picked this from the numbers in your &ldquo;{columnLabel(barcodeCol)}&rdquo; column. Check it matches your packaging.</>
-                      : <>Printing the numbers in your &ldquo;{columnLabel(barcodeCol)}&rdquo; column.</>}
-                  </p>
-                </div>
-                <Button variant="secondary" onClick={() => setChanging(true)}>Change type</Button>
-              </Card>
-            )}
+            {fromFile && <div className="hidden lg:block">{typeSection}</div>}
 
             <Card className="p-5">
               <h2 className="mb-4 text-[15px] font-semibold text-ink-2">Columns from your file</h2>

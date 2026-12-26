@@ -12,12 +12,13 @@ Local path: `C:\ccode\git-repos\barcode-auto`
 - ONE accent colour: yellow `#FFD700`. No orange, no second accent. Used for primary buttons, active states, the stepper and highlights.
 - Fonts: Inter for UI text, JetBrains Mono for SKUs and barcode digits.
 - Privacy pill in the header: green shield, "Files never leave your device".
-- All buttons must be visually obvious — filled yellow (primary) or a visible border (secondary), with hover states. No unstyled text-only CTAs.
+- All buttons must be visually obvious — filled yellow (primary) or a thin yellow border (secondary), with hover states. No unstyled text-only CTAs.
 
 ## Design Rules
 
 - Text contrast at least 4.5:1, minimum font size 13px (that includes stepper labels and helper text). No grey-on-grey on dark backgrounds.
-- Every clickable thing gets `cursor: pointer` and a visible hover state. Primary = filled yellow. Secondary = visible border.
+- Every clickable thing gets `cursor: pointer` and a visible hover state. Primary = filled yellow. Secondary = thin yellow border. The selected option in a segmented control also gets a thin yellow ring.
+- The barcode type is a visible choice before labels are designed: the type picker sits on the Barcodes step (made barcodes) and at the top of the Fields step (barcodes from the file), with "Remember this type for next time". Never hide it behind a button.
 - Dropdowns sorted alphabetically.
 - No bottom sheets. Use centred modals (`Modal` in `src/components/ui.jsx`), mobile included.
 - Responsive down to 390px with no horizontal scroll. Mobile stepper = "Step 3 of 6" plus a progress bar.

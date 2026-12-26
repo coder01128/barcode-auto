@@ -2,8 +2,9 @@ import { useState } from 'react'
 import ActionBar, { ACTION_BAR_SPACE } from '../components/ActionBar'
 import { Icon } from '../components/icons'
 import BarcodeChangeModal from '../components/BarcodeChangeModal'
+import BarcodeTypePicker from '../components/BarcodeTypePicker'
 import { Badge, Button, IconButton, Modal, TextButton } from '../components/ui'
-import { IN_STORE_PREFIX, barcodeSummary, barcodeTypeName as typeName } from '../utils/barcodeUtils'
+import { IN_STORE_PREFIX, barcodeTypeName as typeName } from '../utils/barcodeUtils'
 import { columnLabel, findQtyCol, formatPrice, groupDigits, isImageCol } from '../utils/fieldRoles'
 
 const PREVIEW_ROWS = 5
@@ -29,7 +30,7 @@ function Gs1Modal({ format, onClose }) {
 
 export default function BarcodesScreen({
   config, headers, rows, barcodeCol, excludedCount, duplicateCount, code39Stripped,
-  pendingIssues, onApplyConfig, onReviewIssues, onDownloadXlsx, onBack, onContinue,
+  pendingIssues, onApplyConfig, typePicker, onReviewIssues, onDownloadXlsx, onBack, onContinue,
 }) {
   const [showAll, setShowAll] = useState(false)
   const [modal, setModal] = useState(null)
@@ -76,11 +77,24 @@ export default function BarcodesScreen({
               )}
             </div>
           </div>
-          <div className="flex items-center gap-1 self-start lg:self-auto rounded-xl border border-line bg-surface pl-4 pr-1.5 py-1.5">
-            <span className="text-[15px] text-ink-2 mr-2 whitespace-nowrap">{barcodeSummary(config.mode, config.format)}</span>
-            <Button variant="secondary" size="sm" onClick={() => setModal('change')}>Change</Button>
-          </div>
         </div>
+
+        <section aria-labelledby="type-heading" className="mt-6 rounded-2xl border-2 border-accent-line bg-surface p-5 sm:p-6">
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+            <div>
+              <h2 id="type-heading" className="text-xl sm:text-2xl font-bold tracking-tight text-ink">Choose your barcode type</h2>
+              <p className="mt-1 text-[15px] text-ink-2">
+                {generated
+                  ? 'Check this before you design your labels. The barcodes below change to match.'
+                  : 'We picked the type your numbers look like. Check it matches your packaging.'}
+              </p>
+            </div>
+            <TextButton onClick={() => setModal('change')} className="text-[15px]">
+              {generated ? `Made from ${columnLabel(config.sourceCol)}` : `From ${columnLabel(barcodeCol)}`} · Change
+            </TextButton>
+          </div>
+          <BarcodeTypePicker mode={config.mode} {...typePicker} />
+        </section>
 
         {code39Stripped && (
           <p className="mt-5 rounded-xl border border-line-strong bg-surface px-4 py-3 text-[15px] text-ink-2">
@@ -191,7 +205,7 @@ export default function BarcodesScreen({
         onBack={onBack}
         extra={generated && (
           <>
-            <IconButton label="Download spreadsheet (.xlsx)" icon="download" onClick={onDownloadXlsx} className="sm:hidden h-12 w-12" />
+            <IconButton label="Download spreadsheet (.xlsx)" icon="download" onClick={onDownloadXlsx} className="sm:hidden h-12 w-12 !border-accent-ink" />
             <span className="hidden sm:contents">
               <Button variant="secondary" size="lg" onClick={onDownloadXlsx}>
                 <Icon name="download" className="w-5 h-5" /> Download spreadsheet (.xlsx)
