@@ -1,71 +1,103 @@
-import { useState, useCallback, useEffect, useMemo } from 'react'
-import FileUpload from './components/FileUpload'
-import ColumnSelector from './components/ColumnSelector'
-import DimensionInput from './components/DimensionInput'
-import LayoutPicker from './components/LayoutPicker'
-import LabelPreview from './components/LabelPreview'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import AppHeader from './components/AppHeader'
 import SplashModal from './components/SplashModal'
-import LandingGate from './components/LandingGate'
-import BarcodeGenerator from './components/BarcodeGenerator'
 import ValidationGate from './components/ValidationGate'
-import UsageLimiter from './components/UsageLimiter'
-import * as XLSX from 'xlsx'
-import { countLabels, generateLabelPdf } from './utils/pdfGenerator'
+import DuplicateSourceGate from './components/DuplicateSourceGate'
+import LandingScreen from './screens/LandingScreen'
+import BarcodesScreen from './screens/BarcodesScreen'
+import FieldsScreen from './screens/FieldsScreen'
+import SizeScreen from './screens/SizeScreen'
+import LayoutScreen from './screens/LayoutScreen'
+import DownloadScreen from './screens/DownloadScreen'
+import { copiesOf, countLabels, generateLabelPdf } from './utils/pdfGenerator'
 import { FREE_LIMIT, recordLabels, remainingLabels } from './utils/usageLimiter'
-import { sheetsNeeded } from './utils/labelSheet'
-import { validateBarcodeData } from './utils/barcodeValidator'
-import { decodeFileBuffer } from './utils/decodeFileBuffer'
-import { track, countRange } from './utils/analytics'
-
-async function loadSampleCSV(filename) {
-  const res = await fetch(`${import.meta.env.BASE_URL}samples/${filename}`)
-  const buffer = await res.arrayBuffer()
-  const decoded = decodeFileBuffer(buffer)
-  const workbook = decoded.mode === 'binary'
-    ? XLSX.read(decoded.data, { type: 'array', raw: false })
-    : XLSX.read(decoded.data, { type: 'string', raw: false })
-  const sheet = workbook.Sheets[workbook.SheetNames[0]]
-  const json = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false })
-  return { headers: Object.keys(json[0]), rows: json, isSample: true }
-}
-
-const STEPS = ['upload', 'columns', 'dimensions', 'layout', 'generate']
-
-const STEP_DESCS = {
-  upload: 'Drop your file',
-  columns: 'Pick your fields',
-  dimensions: 'Label size',
-  layout: 'Choose style',
-  generate: 'Download PDF',
-}
+import { SHEET_PRESETS, sheetProblem, sheetsNeeded, stickersPerSheet } from './utils/labelSheet'
+import { findDuplicateGroups, validateBarcodeData } from './utils/barcodeValidator'
+import { generateAllBarcodes } from './utils/barcodeGenerator'
+import { detectBarcodeColumn } from './utils/detectBarcodeColumn'
+import { IN_STORE_PREFIX, barcodeTypeName } from './utils/barcodeUtils'
+import { generateLayouts, LAYOUT_IDS } from './utils/layoutEngine'
+import { downloadXlsx, loadSample, readFile } from './utils/loadSpreadsheet'
+import {
+  GENERATED_COL, columnLabel, detectRoles, detectSourceCol, findQtyCol, guessFormat, isImageCol, labelRows,
+} from './utils/fieldRoles'
+import { DEFAULT_ROLL, rollProblem } from './utils/rollSizes'
+import { STEP } from './utils/steps'
+import { track, countRange, fileType } from './utils/analytics'
 
 const SPLASH_KEY = 'barcodeAuto_splashDismissed'
+const COL_SAVE_KEY = 'barcodeAuto_columns'
+const DIM_SAVE_KEY = 'barcodeAuto_dimensions'
+const LAYOUT_SAVE_KEY = 'barcodeAuto_layout'
+
+const SAMPLES = {
+  need: { file: 'sample-need-barcodes.csv', path: 'needs barcodes' },
+  have: { file: 'sample-have-barcodes.csv', path: 'has barcodes' },
+}
+
+const DEFAULT_SHEET = SHEET_PRESETS.find((p) => p.label.width === 63.5 && p.sheet.rows === 7)
+
+function readJson(key) {
+  try { return JSON.parse(localStorage.getItem(key)) ?? null } catch { return null }
+}
+function writeJson(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)) } catch { /* storage unavailable */ }
+}
+
+function initialSize() {
+  const saved = readJson(DIM_SAVE_KEY) ?? {}
+  const sticker = saved.sticker?.label && saved.sticker?.sheet ? saved.sticker : DEFAULT_SHEET
+  return {
+    useSheet: Boolean(saved.useSheet),
+    roll: {
+      width: saved.labelWidth || DEFAULT_ROLL.width,
+      height: saved.labelHeight || DEFAULT_ROLL.height,
+      gap: typeof saved.labelGap === 'number' ? saved.labelGap : DEFAULT_ROLL.gap,
+    },
+    sticker: { label: sticker.label, sheet: { ...sticker.sheet, startAt: 1 } },
+    remember: true,
+  }
+}
+
+function initialLayoutId() {
+  const saved = readJson(LAYOUT_SAVE_KEY)?.selectedLayoutId
+  return LAYOUT_IDS.includes(saved) ? saved : 'price-tag'
+}
+
+/** Normal / Bold / Large as the engine's two switches */
+const toColumnStyles = (styles) => Object.fromEntries(
+  Object.entries(styles).map(([col, v]) => [col, { isBold: v !== 'normal', isLarge: v === 'large' }]),
+)
 
 export default function App() {
-  const [step, setStep] = useState(0)
-  const [parsedData, setParsedData] = useState(null)
-  const [config, setConfig] = useState({})
-  const [generating, setGenerating] = useState(false)
-  const [labelsLeft, setLabelsLeft] = useState(remainingLabels)
+  const [step, setStep] = useState(STEP.upload)
+  const [reached, setReached] = useState(STEP.upload)
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(null)
+  const [loadError, setLoadError] = useState(null)
 
-  // Validation gate — sits between column mapping and the rest of the wizard
-  const [pendingValidation, setPendingValidation] = useState(null)
+  // Barcodes: { mode: 'generate', sourceCol, format } or { mode: 'existing', existingCol, format }
+  const [bc, setBc] = useState(null)
+  const [dupExcluded, setDupExcluded] = useState([])
   const [excludedRows, setExcludedRows] = useState([])
   const [barcodeFixes, setBarcodeFixes] = useState({})
-  const [verified, setVerified] = useState(false)
+  const [gate, setGate] = useState(null)
 
+  const [selected, setSelected] = useState([])
+  const [styles, setStyles] = useState({})
+  const [useQty, setUseQty] = useState(true)
+  const [size, setSize] = useState(initialSize)
+  const [layoutId, setLayoutId] = useState(initialLayoutId)
+
+  const [generating, setGenerating] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [labelsLeft, setLabelsLeft] = useState(remainingLabels)
   const [showSplash, setShowSplash] = useState(() => localStorage.getItem(SPLASH_KEY) !== 'true')
-  const [appMode, setAppMode] = useState('gate') // 'gate' | 'generator' | 'wizard'
-  const [fromGenerator, setFromGenerator] = useState(false)
-  const [generatorInitialData, setGeneratorInitialData] = useState(null)
-  const [loadingSample, setLoadingSample] = useState(null)
-
   const [dark, setDark] = useState(() => localStorage.getItem('theme') !== 'light')
 
   useEffect(() => {
-    if (dark) document.documentElement.classList.add('dark')
-    else document.documentElement.classList.remove('dark')
-    localStorage.setItem('theme', dark ? 'dark' : 'light')
+    document.documentElement.classList.toggle('dark', dark)
+    try { localStorage.setItem('theme', dark ? 'dark' : 'light') } catch { /* storage unavailable */ }
   }, [dark])
 
   // Keep the counter right when labels are printed from another tab
@@ -75,147 +107,242 @@ export default function App() {
     return () => window.removeEventListener('storage', refresh)
   }, [])
 
-  const handleSplashDismiss = useCallback(() => setShowSplash(false), [])
+  useEffect(() => { window.scrollTo({ top: 0 }) }, [step])
 
-  const handleChooseGenerator = useCallback(() => {
-    track('path_chosen', { path: 'needs barcodes' })
-    setAppMode('generator')
+  const goTo = useCallback((n) => {
+    setStep(n)
+    setReached((r) => Math.max(r, n))
   }, [])
 
-  const resetValidation = useCallback(() => {
-    setPendingValidation(null)
-    setExcludedRows([])
-    setBarcodeFixes({})
-    setVerified(false)
-  }, [])
+  // ------------------------------------------------------------ barcode step
 
-  const handleChooseWizard = useCallback(() => {
-    track('path_chosen', { path: 'has barcodes' })
-    setFromGenerator(false)
-    setStep(0)
-    setParsedData(null)
-    setConfig({})
-    resetValidation()
-    setAppMode('wizard')
-  }, [resetValidation])
-
-  const handleSampleNeedBarcodes = useCallback(async () => {
-    setLoadingSample('need')
-    try {
-      const data = await loadSampleCSV('sample-need-barcodes.csv')
-      track('sample_loaded', { path: 'needs barcodes' })
-      setGeneratorInitialData(data)
-      setAppMode('generator')
-    } catch (err) {
-      alert('Could not load sample data: ' + err.message)
-    }
-    setLoadingSample(null)
-  }, [])
-
-  const handleSampleHaveBarcodes = useCallback(async () => {
-    setLoadingSample('have')
-    try {
-      const data = await loadSampleCSV('sample-have-barcodes.csv')
-      track('sample_loaded', { path: 'has barcodes' })
-      setFromGenerator(false)
-      resetValidation()
-      setParsedData(data)
-      setStep(1)
-      setAppMode('wizard')
-    } catch (err) {
-      alert('Could not load sample data: ' + err.message)
-    }
-    setLoadingSample(null)
-  }, [resetValidation])
-
-  const handleGeneratorHandoff = useCallback((enrichedData) => {
-    setParsedData(enrichedData)
-    setStep(1)
-    setFromGenerator(true)
-    resetValidation()
-    setAppMode('wizard')
-  }, [resetValidation])
-
-  const handleParsed = useCallback((data) => {
-    setParsedData(data)
-    setStep(1)
-  }, [])
-
-  const handleColumns = useCallback((cols) => {
-    setConfig((prev) => ({ ...prev, ...cols }))
-    setExcludedRows([])
-    setBarcodeFixes({})
-    setVerified(false)
-
-    const values = (parsedData?.rows ?? []).map((r) => String(r[cols.barcodeCol] ?? ''))
-    const result = validateBarcodeData(values, cols.barcodeType)
-    track('columns_chosen', { format: cols.barcodeType, columns: cols.selectedCols.length })
-    track('barcode_check', {
-      format: cols.barcodeType,
-      result: result.blocked.length > 0 ? 'errors' : result.warned.length > 0 ? 'warnings' : 'clean',
-    })
-
-    // Clean data never sees the gate
-    if (result.blocked.length === 0 && result.warned.length === 0) {
-      setStep(2)
-    } else {
-      setPendingValidation({ result, symbology: cols.barcodeType })
-    }
-  }, [parsedData])
-
-  const handleGateProceed = useCallback(({ excluded, fixes }) => {
-    track('barcode_problems_resolved', {
-      rows_excluded: countRange(excluded.length),
-      rows_fixed: countRange(Object.keys(fixes).length),
-    })
+  const commit = useCallback((cfg, { dup = [], excluded = [], fixes = {} }, next) => {
+    setBc(cfg)
+    setDupExcluded(dup)
     setExcludedRows(excluded)
     setBarcodeFixes(fixes)
-    setPendingValidation(null)
-    setStep(2)
+    setSaved(false)
+    if (next !== undefined) goTo(next)
+  }, [goTo])
+
+  /** Run the duplicate or validation check for a barcode setup, then use it. */
+  const applyConfig = useCallback((cfg, rows, { fromLoad = false, next } = {}) => {
+    if (cfg.mode === 'generate') {
+      const groups = findDuplicateGroups(rows.map((r) => r[cfg.sourceCol]))
+      if (groups.length > 0) {
+        setGate({ kind: 'dup', groups, cfg, fromLoad, next })
+        return
+      }
+      track('barcodes_generated', { format: cfg.format, rows: countRange(rows.length), duplicates_found: false })
+      commit(cfg, {}, next)
+      return
+    }
+    const result = validateBarcodeData(rows.map((r) => String(r[cfg.existingCol] ?? '')), cfg.format)
+    track('barcode_check', {
+      format: cfg.format,
+      result: result.blocked.length > 0 ? 'errors' : result.warned.length > 0 ? 'warnings' : 'clean',
+    })
+    if (result.blocked.length > 0 || result.warned.length > 0) {
+      setGate({ kind: 'val', result, cfg, fromLoad, next })
+      return
+    }
+    commit(cfg, {}, next)
+  }, [commit])
+
+  const loadData = useCallback((parsed) => {
+    const { headers, rows } = parsed
+    const existing = detectBarcodeColumn(headers, rows)
+    const roles = detectRoles(headers, existing ? [existing] : [])
+
+    // Fields: last time's choice when this file has every one of those columns
+    // (same spreadsheet again), otherwise name, price and SKU. A partial match
+    // would quietly drop fields, so it counts as a different file.
+    const savedCols = readJson(COL_SAVE_KEY) ?? {}
+    const usable = (h) => headers.includes(h) && h !== existing && !isImageCol(h)
+    const savedList = savedCols.selectedColumns ?? []
+    const sameFile = savedList.length > 0 && savedList.every(usable)
+    let fields = sameFile ? savedList : [roles.name, roles.price, roles.sku].filter(Boolean)
+    if (fields.length === 0) fields = headers.filter(usable).slice(0, 2)
+    const defaults = {}
+    if (roles.name && fields.includes(roles.name)) defaults[roles.name] = 'bold'
+    if (roles.price && fields.includes(roles.price)) defaults[roles.price] = 'large'
+    const savedStyles = sameFile
+      ? Object.fromEntries(Object.entries(savedCols.styles ?? {}).filter(([c]) => fields.includes(c)))
+      : {}
+
+    setData(parsed)
+    setSelected([...new Set(fields)])
+    setStyles({ ...defaults, ...savedStyles })
+    setUseQty(typeof savedCols.useQty === 'boolean' ? savedCols.useQty : true)
+    setReached(STEP.upload)
+    setSaved(false)
+    setLoadError(null)
+
+    const path = existing ? 'has barcodes' : 'needs barcodes'
+    track('path_chosen', { path })
+    const cfg = existing
+      ? { mode: 'existing', existingCol: existing, format: guessFormat(rows.map((r) => r[existing])) }
+      : { mode: 'generate', sourceCol: detectSourceCol(headers, rows), format: 'ean13' }
+    // Files that already have barcodes skip the Barcodes step
+    applyConfig(cfg, rows, { fromLoad: true, next: existing ? STEP.fields : STEP.barcodes })
+    return path
+  }, [applyConfig])
+
+  const handleFile = useCallback(async (file) => {
+    if (!file) return
+    setLoading('file')
+    setLoadError(null)
+    try {
+      const parsed = await readFile(file)
+      const path = loadData(parsed)
+      track('file_loaded', { path, file_type: fileType(file), rows: countRange(parsed.rows.length), columns: parsed.headers.length })
+    } catch (err) {
+      track('file_rejected', { path: 'unknown', file_type: fileType(file), reason: err.reason ?? 'unreadable' })
+      setLoadError(err.message)
+    }
+    setLoading(null)
+  }, [loadData])
+
+  const handleSample = useCallback(async (key) => {
+    setLoading(key)
+    setLoadError(null)
+    try {
+      const parsed = await loadSample(SAMPLES[key].file)
+      track('sample_loaded', { path: SAMPLES[key].path })
+      loadData(parsed)
+    } catch (err) {
+      setLoadError(err.message)
+    }
+    setLoading(null)
+  }, [loadData])
+
+  const startOver = useCallback(() => {
+    setStep(STEP.upload)
+    setReached(STEP.upload)
+    setData(null)
+    setBc(null)
+    setGate(null)
+    setDupExcluded([])
+    setExcludedRows([])
+    setBarcodeFixes({})
+    setSaved(false)
   }, [])
 
-  const handleGateCancel = useCallback(() => setPendingValidation(null), [])
-
-  const handleDimensions = useCallback((dims) => {
-    track('label_size_chosen', { width_mm: dims.width, height_mm: dims.height })
-    setConfig((prev) => ({ ...prev, dimensions: dims }))
-    setStep(3)
-  }, [])
-
-  const handleLayout = useCallback((layout) => {
-    track('layout_chosen')
-    setConfig((prev) => ({ ...prev, layout }))
-    setStep(4)
-  }, [])
-
-  // Rows actually sent to the PDF: gate exclusions removed, accepted fixes applied
-  const effectiveRows = useMemo(() => {
-    if (!parsedData) return []
+  // Rows with their barcodes, as they leave the Barcodes step
+  const job = useMemo(() => {
+    if (!data || !bc) return null
+    if (bc.mode === 'generate') {
+      const drop = new Set(dupExcluded)
+      const source = data.rows.filter((_, i) => !drop.has(i))
+      return {
+        rows: generateAllBarcodes(source, bc.sourceCol, bc.format),
+        barcodeCol: GENERATED_COL,
+        headers: [...data.headers.filter((h) => h !== GENERATED_COL), GENERATED_COL],
+        code39Stripped: bc.format === 'code39' && source.some((r) => /[^A-Z0-9\-.$/%+\s]/i.test(String(r[bc.sourceCol] ?? ''))),
+      }
+    }
     const skip = new Set(excludedRows)
-    const out = []
-    parsedData.rows.forEach((row, i) => {
+    const rows = []
+    data.rows.forEach((row, i) => {
       if (skip.has(i)) return
       const fix = barcodeFixes[i]
-      out.push(fix !== undefined && config.barcodeCol ? { ...row, [config.barcodeCol]: fix } : row)
+      rows.push(fix !== undefined ? { ...row, [bc.existingCol]: fix } : row)
     })
-    return out
-  }, [parsedData, excludedRows, barcodeFixes, config.barcodeCol])
+    return { rows, barcodeCol: bc.existingCol, headers: data.headers, code39Stripped: false }
+  }, [data, bc, dupExcluded, excludedRows, barcodeFixes])
 
-  const rowCount = effectiveRows.length
-  const excludedCount = excludedRows.length
-  const hasQty = config.qtyCol && config.useQty
-  const totalLabels = useMemo(
-    () => countLabels(effectiveRows, config.qtyCol, config.useQty),
-    [effectiveRows, config.qtyCol, config.useQty],
+  // Values that still cannot become a barcode (validation gate closed without fixing)
+  const pendingIssues = useMemo(() => {
+    if (!job || bc?.mode !== 'existing') return 0
+    const { blocked } = validateBarcodeData(job.rows.map((r) => String(r[job.barcodeCol] ?? '')), bc.format)
+    return new Set(blocked.map((b) => b.rowIndex)).size
+  }, [job, bc])
+
+  const duplicateCount = useMemo(() => {
+    if (!job || bc?.mode !== 'generate') return 0
+    return findDuplicateGroups(job.rows.map((r) => r[GENERATED_COL])).reduce((n, g) => n + g.rows.length, 0)
+  }, [job, bc])
+
+  // ------------------------------------------------------------ label setup
+
+  const barcodeCol = job?.barcodeCol
+  const roles = useMemo(() => (job ? detectRoles(job.headers, [job.barcodeCol]) : {}), [job])
+  const columns = useMemo(
+    () => (job ? job.headers.filter((h) => h !== job.barcodeCol && !isImageCol(h)) : []),
+    [job],
   )
+  const fields = useMemo(() => selected.filter((c) => columns.includes(c)), [selected, columns])
+  const columnStyles = useMemo(() => toColumnStyles(styles), [styles])
+  const qtyCol = job ? findQtyCol(job.headers) : null
+  const printRows = useMemo(() => (job ? labelRows(job.rows, roles.price) : []), [job, roles.price])
+
+  const sizeProblem = size.useSheet ? sheetProblem(size.sticker.label, size.sticker.sheet) : rollProblem(size.roll)
+  const dimensions = useMemo(() => {
+    if (size.useSheet) return { ...size.sticker.label, sheet: size.sticker.sheet }
+    return { ...size.roll }
+  }, [size])
+  const engineDims = sizeProblem ? DEFAULT_ROLL : dimensions
+
+  const layouts = useMemo(() => {
+    if (!job) return []
+    return generateLayouts({
+      fields: [job.barcodeCol, ...fields],
+      barcodeCol: job.barcodeCol,
+      barcodeType: bc.format,
+      columnStyles,
+      dimensions: engineDims,
+      rows: printRows,
+      roles,
+    })
+  }, [job, bc, fields, columnStyles, engineDims, printRows, roles])
+
+  const chosenLayout = layouts.find((l) => l.id === layoutId)
+  // Everywhere but the Layout step, fall back to a layout that fits
+  const activeLayout = (chosenLayout?.fits ? chosenLayout : layouts.find((l) => l.fits)) ?? chosenLayout
+
+  const totalLabels = useMemo(() => countLabels(printRows, qtyCol, useQty), [printRows, qtyCol, useQty])
+
+  // Label n → its row, quantities included
+  const starts = useMemo(() => {
+    const out = []
+    for (let i = 0, sum = 0; i < printRows.length; i++) {
+      out.push(sum)
+      sum += copiesOf(printRows[i], qtyCol, useQty)
+    }
+    return out
+  }, [printRows, qtyCol, useQty])
+  const rowForLabel = useCallback((n) => {
+    let lo = 0
+    let hi = starts.length - 1
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2)
+      if (starts[mid] <= n) lo = mid
+      else hi = mid - 1
+    }
+    return printRows[lo]
+  }, [starts, printRows])
+
   // Labels made from the built-in samples are always free
-  const isSample = Boolean(parsedData?.isSample)
+  const isSample = Boolean(data?.isSample)
   const labelsAllowed = isSample ? Infinity : labelsLeft
   const downloadCount = Math.min(totalLabels, labelsAllowed)
-  const sheet = config.dimensions?.sheet
-  const sheetCount = sheet ? sheetsNeeded(sheet, downloadCount) : 0
+  const sheet = dimensions.sheet
+  const sheetCount = sheet && !sizeProblem ? sheetsNeeded(sheet, downloadCount) : 0
 
-  const handleGenerate = useCallback(() => {
+  // ------------------------------------------------------------ actions
+
+  const toggleField = useCallback((col) => {
+    setSelected((list) => (list.includes(col) ? list.filter((c) => c !== col) : [...list, col]))
+    setStyles((s) => (s[col] ? s : { ...s, [col]: col === roles.price ? 'large' : 'normal' }))
+  }, [roles.price])
+
+  const saveSettings = useCallback(() => {
+    writeJson(COL_SAVE_KEY, { selectedColumns: fields, barcodeCol, barcodeType: bc?.format, useQty, styles })
+    writeJson(LAYOUT_SAVE_KEY, { selectedLayoutId: activeLayout?.id })
+    setSaved(true)
+  }, [fields, barcodeCol, bc, useQty, styles, activeLayout])
+
+  const handleDownload = useCallback(() => {
     // Another tab may have used labels since this page last checked
     const left = remainingLabels()
     if (downloadCount === 0 || (!isSample && downloadCount > left)) {
@@ -223,276 +350,251 @@ export default function App() {
       return
     }
     setGenerating(true)
+    // Let the button show its busy state before the PDF work blocks the page
+    setTimeout(() => {
+      try {
+        const { doc, labelCount } = generateLabelPdf({ rows: printRows, layout: activeLayout, qtyCol, useQty, maxLabels: downloadCount })
+        doc.save(`barcode-labels-${Date.now()}.pdf`)
+        if (!isSample) {
+          recordLabels(labelCount)
+          setLabelsLeft(remainingLabels())
+        }
+        track('pdf_downloaded', { labels: countRange(labelCount), format: bc.format })
+        saveSettings()
+      } catch (err) {
+        track('pdf_failed')
+        alert('Error generating PDF: ' + err.message)
+      }
+      setGenerating(false)
+    }, 30)
+  }, [downloadCount, isSample, printRows, activeLayout, qtyCol, useQty, bc, saveSettings])
+
+  const handleTestLabel = useCallback((row) => {
+    const left = remainingLabels()
+    if (!row || (!isSample && left < 1)) {
+      setLabelsLeft(left)
+      return
+    }
     try {
-      const { doc, labelCount } = generateLabelPdf({
-        rows: effectiveRows,
-        layout: config.layout,
-        qtyCol: config.qtyCol,
-        useQty: config.useQty,
-        maxLabels: downloadCount,
-      })
-      doc.save(`barcode-labels-${Date.now()}.pdf`)
+      const { doc, labelCount } = generateLabelPdf({ rows: [row], layout: activeLayout, qtyCol: null, useQty: false, maxLabels: 1 })
+      doc.save(`barcode-test-label-${Date.now()}.pdf`)
       if (!isSample) {
         recordLabels(labelCount)
         setLabelsLeft(remainingLabels())
       }
-      track('pdf_downloaded', { labels: countRange(labelCount), format: config.barcodeType })
+      track('label_verified')
     } catch (err) {
       track('pdf_failed')
       alert('Error generating PDF: ' + err.message)
     }
-    setGenerating(false)
-  }, [effectiveRows, config, downloadCount, isSample])
+  }, [isSample, activeLayout])
 
-  const handleBack = useCallback(() => {
-    if (step === 0 || (fromGenerator && step === 1)) {
-      setAppMode('gate')
-      setFromGenerator(false)
-      setStep(0)
-      setParsedData(null)
-      setConfig({})
-      resetValidation()
-    } else {
-      setVerified(false)
-      setStep((s) => Math.max(0, s - 1))
-    }
-  }, [step, fromGenerator, resetValidation])
+  const handleDownloadXlsx = useCallback(() => {
+    if (!job) return
+    downloadXlsx(job.rows, `barcodes-generated-${Date.now()}.xlsx`)
+    track('barcode_sheet_downloaded')
+  }, [job])
 
-  const handleReset = useCallback(() => {
-    setStep(0)
-    setParsedData(null)
-    setConfig({})
-    resetValidation()
-    setAppMode('gate')
-    setFromGenerator(false)
-    setGeneratorInitialData(null)
-  }, [resetValidation])
+  const handleStep = useCallback((n) => {
+    if (n === STEP.upload) { setStep(STEP.upload); return }
+    if (!job) return
+    if (n === STEP.layout && chosenLayout && !chosenLayout.fits && activeLayout) setLayoutId(activeLayout.id)
+    goTo(n)
+  }, [job, chosenLayout, activeLayout, goTo])
+
+  const reviewIssues = useCallback((next) => {
+    if (!data || !bc) return
+    const result = validateBarcodeData(data.rows.map((r) => String(r[bc.existingCol] ?? '')), bc.format)
+    setGate({ kind: 'val', result, cfg: bc, fromLoad: false, next })
+  }, [data, bc])
+
+  // ------------------------------------------------------------ gates
+
+  const gateProceedDup = ({ excluded }) => {
+    const { cfg, next } = gate
+    setGate(null)
+    const kept = data.rows.length - excluded.length
+    track('barcodes_generated', { format: cfg.format, rows: countRange(kept), duplicates_found: true })
+    commit(cfg, { dup: excluded }, next)
+  }
+  const gateProceedVal = ({ excluded, fixes }) => {
+    const { cfg, next } = gate
+    setGate(null)
+    track('barcode_problems_resolved', {
+      rows_excluded: countRange(excluded.length),
+      rows_fixed: countRange(Object.keys(fixes).length),
+    })
+    commit(cfg, { excluded, fixes }, next)
+  }
+  const gateCancel = () => {
+    const { kind, cfg, fromLoad } = gate
+    setGate(null)
+    if (!fromLoad) return
+    if (kind === 'dup') { startOver(); return }
+    // Problems not fixed yet: show the Barcodes step, which offers to review them again
+    commit(cfg, {}, STEP.barcodes)
+  }
+
+  // ------------------------------------------------------------ summary
+
+  const summary = useMemo(() => {
+    if (!job || !activeLayout) return []
+    const madeFrom = bc.mode === 'generate'
+      ? (IN_STORE_PREFIX[bc.format] ? `${barcodeTypeName(bc.format)}, in-store` : `${barcodeTypeName(bc.format)}, made from ${columnLabel(bc.sourceCol)}`)
+      : `${barcodeTypeName(bc.format)}, from your file`
+    return [
+      { label: 'Fields', value: fields.length ? fields.map(columnLabel).join(', ') : 'Barcode only', step: STEP.fields },
+      {
+        label: 'Size',
+        value: sheet
+          ? `A4 sheet, ${stickersPerSheet(sheet)} per sheet (${dimensions.width} × ${dimensions.height} mm)`
+          : `${dimensions.width} × ${dimensions.height} mm, ${dimensions.gap} mm gap`,
+        step: STEP.size,
+      },
+      { label: 'Layout', value: activeLayout.name, step: STEP.layout },
+      { label: 'Barcode', value: madeFrom, step: STEP.barcodes },
+      { label: 'Copies', value: qtyCol && useQty ? `One per unit (${columnLabel(qtyCol)})` : 'One per product', step: STEP.fields },
+    ]
+  }, [job, bc, fields, sheet, dimensions, activeLayout, qtyCol, useQty])
+
+  // ------------------------------------------------------------ render
+
+  const inFlow = step > STEP.upload && job && activeLayout
+  const firstRow = printRows[0]
 
   return (
-    <div className="min-h-screen bg-[#FAFAFA] dark:bg-[#111111] transition-colors">
-      {showSplash && <SplashModal onDismiss={handleSplashDismiss} />}
+    <div className="min-h-screen bg-bg text-ink">
+      {showSplash && <SplashModal onDismiss={() => setShowSplash(false)} />}
 
-      {pendingValidation && (
-        <ValidationGate
-          result={pendingValidation.result}
-          symbology={pendingValidation.symbology}
-          onProceed={handleGateProceed}
-          onCancel={handleGateCancel}
-        />
+      {gate?.kind === 'dup' && (
+        <DuplicateSourceGate groups={gate.groups} column={columnLabel(gate.cfg.sourceCol)} onProceed={gateProceedDup} onCancel={gateCancel} />
+      )}
+      {gate?.kind === 'val' && (
+        <ValidationGate result={gate.result} symbology={gate.cfg.format} onProceed={gateProceedVal} onCancel={gateCancel} />
       )}
 
-      {/* Header */}
-      <header className="bg-primary text-white shadow-lg">
-        <div className="max-w-[800px] mx-auto px-4 py-4 flex items-center justify-between">
-          <button
-            onClick={handleReset}
-            className="text-lg font-extrabold tracking-tight hover:opacity-80 transition-opacity"
-          >
-            BarcodeAuto
-          </button>
-          <div className="flex items-center gap-3 text-xs">
-            {labelsLeft !== Infinity && (
-              <span className="text-sm font-semibold text-[#FFD700]">
-                {labelsLeft} of {FREE_LIMIT} free labels left
-              </span>
-            )}
-            <button
-              onClick={() => setDark(d => !d)}
-              className="p-1.5 rounded-lg hover:bg-white/10 transition-colors"
-              title="Toggle dark mode"
-            >
-              {dark ? (
-                <svg fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5 text-yellow-300">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 3v2.25m6.364.386l-1.591 1.591M21 12h-2.25m-.386 6.364l-1.591-1.591M12 18.75V21m-4.773-4.227l-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0z" />
-                </svg>
-              ) : (
-                <svg fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M21.752 15.002A9.718 9.718 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z" />
-                </svg>
-              )}
-            </button>
-          </div>
-        </div>
-      </header>
+      <AppHeader
+        step={inFlow ? step : STEP.upload}
+        reached={reached}
+        onStep={handleStep}
+        onHome={startOver}
+        labelsLeft={labelsLeft}
+        freeLimit={FREE_LIMIT}
+        dark={dark}
+        onToggleTheme={() => setDark((d) => !d)}
+      />
 
-      {/* Step indicator — wizard mode only */}
-      {appMode === 'wizard' && (
-        <div className="max-w-[900px] mx-auto px-2 sm:px-4 py-6">
-          {fromGenerator && (
-            <div className="flex justify-center mb-3">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FFD700]/10 border border-[#FFD700]/30 text-xs font-semibold text-[#B8960C] dark:text-[#FFD700]">
-                <svg fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-3 h-3">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-                </svg>
-                Barcodes generated
-              </span>
-            </div>
-          )}
-          <div className="flex items-start justify-center gap-1 sm:gap-2">
-            {STEPS.map((s, i) => (
-              <div key={s} className="flex items-center gap-1 sm:gap-2">
-                {i > 0 && <span className="text-neutral-300 dark:text-neutral-600 mt-6 text-sm sm:text-base">—</span>}
-                <div className="flex flex-col items-center gap-1 min-w-0">
-                  <div className={`w-12 h-12 sm:w-14 sm:h-14 rounded-full flex items-center justify-center text-base sm:text-lg font-bold shrink-0 transition-all duration-200 active:scale-[0.97] ${
-                    i <= step ? 'bg-accent text-white shadow-md' : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-500 dark:text-neutral-400'
-                  }`}>
-                    {i + 1}
-                  </div>
-                  <span className={`text-sm sm:text-base font-bold leading-tight text-center transition-colors ${
-                    i <= step ? 'text-primary dark:text-[#E8E8E8]' : 'text-neutral-400 dark:text-neutral-500'
-                  }`}>
-                    {s.charAt(0).toUpperCase() + s.slice(1)}
-                  </span>
-                  <span className="text-xs sm:text-sm text-neutral-400 dark:text-neutral-500 leading-tight text-center">{STEP_DESCS[s]}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      <main>
+        {!inFlow && (
+          <LandingScreen onFile={handleFile} onSample={handleSample} loading={loading} error={loadError} />
+        )}
 
-      {/* Main content */}
-      <main className="max-w-[800px] mx-auto px-4 pb-16">
-        <div className="bg-white dark:bg-neutral-800 rounded-xl shadow-sm border border-neutral-200 dark:border-neutral-700 p-6 transition-colors">
-          {appMode === 'gate' && (
-            <LandingGate
-              onNeedBarcodes={handleChooseGenerator}
-              onHaveBarcodes={handleChooseWizard}
-              onSampleNeedBarcodes={handleSampleNeedBarcodes}
-              onSampleHaveBarcodes={handleSampleHaveBarcodes}
-              loadingSample={loadingSample}
-            />
-          )}
+        {inFlow && step === STEP.barcodes && (
+          <BarcodesScreen
+            config={{ ...bc, priceCol: roles.price, nameCol: roles.name, skuCol: roles.sku }}
+            headers={job.headers}
+            rows={job.rows}
+            barcodeCol={job.barcodeCol}
+            excludedCount={bc.mode === 'generate' ? dupExcluded.length : excludedRows.length}
+            duplicateCount={duplicateCount}
+            code39Stripped={job.code39Stripped}
+            pendingIssues={pendingIssues}
+            onApplyConfig={(cfg) => applyConfig(cfg, data.rows)}
+            onReviewIssues={() => reviewIssues(undefined)}
+            onDownloadXlsx={handleDownloadXlsx}
+            onBack={() => setStep(STEP.upload)}
+            onContinue={() => (pendingIssues > 0 ? reviewIssues(STEP.fields) : goTo(STEP.fields))}
+          />
+        )}
 
-          {appMode === 'generator' && (
-            <BarcodeGenerator
-              onHandoff={handleGeneratorHandoff}
-              onBack={() => { setGeneratorInitialData(null); setAppMode('gate') }}
-              initialData={generatorInitialData}
-            />
-          )}
+        {inFlow && step === STEP.fields && (
+          <FieldsScreen
+            columns={columns}
+            barcodeCol={job.barcodeCol}
+            selected={fields}
+            styles={styles}
+            onToggle={toggleField}
+            onStyle={(col, v) => setStyles((s) => ({ ...s, [col]: v }))}
+            qtyCol={qtyCol}
+            useQty={useQty}
+            onUseQty={setUseQty}
+            rowCount={printRows.length}
+            totalLabels={totalLabels}
+            layout={activeLayout}
+            rows={printRows}
+            onChangeSize={() => goTo(STEP.size)}
+            onBack={() => goTo(STEP.barcodes)}
+            onContinue={() => {
+              track('columns_chosen', { format: bc.format, columns: fields.length + 1 })
+              goTo(STEP.size)
+            }}
+          />
+        )}
 
-          {appMode === 'wizard' && (
-            <>
-              {step === 0 && <FileUpload onParsed={handleParsed} />}
-              {step === 1 && parsedData && (
-                <ColumnSelector
-                  headers={parsedData.headers}
-                  rows={parsedData.rows}
-                  generated={parsedData.generated}
-                  onConfirm={handleColumns}
-                  onBack={handleBack}
-                />
-              )}
-              {step === 2 && (
-                <DimensionInput initial={config.dimensions} onConfirm={handleDimensions} onBack={handleBack} />
-              )}
-              {step === 3 && (
-                <LayoutPicker
-                  fields={config.selectedCols}
-                  barcodeCol={config.barcodeCol}
-                  barcodeType={config.barcodeType}
-                  columnStyles={config.columnStyles}
-                  dimensions={config.dimensions}
-                  rows={effectiveRows}
-                  onConfirm={handleLayout}
-                  onBack={handleBack}
-                />
-              )}
-              {step === 4 && (
-                <div className="space-y-6">
-                  <h2 className="text-xl font-bold dark:text-[#E8E8E8]">
-                    {verified ? 'Generate your labels' : `Check one label before printing ${sheet ? 'the sheets' : 'the roll'}`}
-                  </h2>
-                  <p className="text-sm text-neutral-600 dark:text-neutral-300">
-                    This job has {hasQty ? `${totalLabels} labels from ${rowCount} rows` : `${rowCount} labels`}
-                    {excludedCount > 0 && ` (${excludedCount} row${excludedCount === 1 ? '' : 's'} excluded)`}.
-                    {' '}{!sheet
-                      ? 'PDF includes 1 blank calibration page for thermal printer alignment.'
-                      : sheetCount > 0 && `Uses ${sheetCount} A4 sheet${sheetCount === 1 ? '' : 's'}${sheet.startAt > 1 ? `, starting at sticker ${sheet.startAt}` : ''}.`}
-                  </p>
+        {inFlow && step === STEP.size && (
+          <SizeScreen
+            useSheet={size.useSheet}
+            onUseSheet={(useSheet) => setSize((s) => ({ ...s, useSheet }))}
+            roll={size.roll}
+            onRoll={(part) => setSize((s) => ({ ...s, roll: { ...s.roll, ...part } }))}
+            sticker={size.sticker}
+            onSticker={(label, sheetPart) => setSize((s) => ({ ...s, sticker: { label, sheet: sheetPart } }))}
+            remember={size.remember}
+            onRemember={(remember) => setSize((s) => ({ ...s, remember }))}
+            layout={activeLayout}
+            row={firstRow}
+            problem={sizeProblem}
+            onBack={() => goTo(STEP.fields)}
+            onContinue={() => {
+              if (size.remember) {
+                writeJson(DIM_SAVE_KEY, {
+                  labelWidth: size.roll.width, labelHeight: size.roll.height, labelGap: size.roll.gap,
+                  useSheet: size.useSheet, sticker: size.sticker,
+                })
+              } else {
+                try { localStorage.removeItem(DIM_SAVE_KEY) } catch { /* storage unavailable */ }
+              }
+              track('label_size_chosen', { width_mm: dimensions.width, height_mm: dimensions.height })
+              handleStep(STEP.layout)
+            }}
+          />
+        )}
 
-                  {sheet && (
-                    <p className="text-sm font-semibold text-neutral-800 dark:text-neutral-100">
-                      Print at 100% or &quot;Actual size&quot;, not &quot;Fit to page&quot;, or the labels will miss the stickers.
-                      Print on plain paper first and hold it against a sticker sheet.
-                    </p>
-                  )}
+        {inFlow && step === STEP.layout && (
+          <LayoutScreen
+            layouts={layouts}
+            active={chosenLayout ?? activeLayout}
+            onSelect={setLayoutId}
+            row={firstRow}
+            onBack={() => goTo(STEP.size)}
+            onContinue={() => {
+              track('layout_chosen')
+              goTo(STEP.download)
+            }}
+          />
+        )}
 
-                  <UsageLimiter jobLabels={totalLabels} remaining={labelsAllowed} />
-
-                  {!verified && (
-                    <p className="text-sm text-neutral-600 dark:text-neutral-300">
-                      Scan this one with your reader first. If it comes up short at this size, you will
-                      find out now instead of at label {Math.min(400, totalLabels || 1)}.
-                    </p>
-                  )}
-
-                  <LabelPreview
-                    layout={config.layout}
-                    rows={effectiveRows}
-                    minWidth={verified ? undefined : 320}
-                    title={verified ? 'Label preview' : 'Verify this label'}
-                  />
-
-                  {!verified && (
-                    <div className="bg-white dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700 p-4">
-                      <div className="text-[13px] font-medium text-neutral-500 dark:text-neutral-400 mb-1">
-                        Encoded value
-                      </div>
-                      <code className="font-mono text-sm break-all text-neutral-800 dark:text-neutral-100">
-                        {String(effectiveRows[0]?.[config.barcodeCol] ?? '')}
-                      </code>
-                    </div>
-                  )}
-
-                  <div className="flex gap-3">
-                    <button
-                      onClick={handleBack}
-                      className="px-6 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg font-medium hover:bg-neutral-50 dark:hover:bg-neutral-700 dark:text-neutral-200 transition-all duration-200 active:scale-[0.97]"
-                    >
-                      Back
-                    </button>
-                    {verified ? (
-                      <button
-                        onClick={handleGenerate}
-                        disabled={generating || downloadCount === 0}
-                        className={`px-8 py-2 rounded-lg font-semibold transition-all duration-200 flex items-center gap-2 ${
-                          downloadCount === 0
-                            ? 'bg-neutral-300 dark:bg-neutral-600 text-neutral-500 dark:text-neutral-400 cursor-not-allowed'
-                            : 'bg-[#FFD700] text-[#2D2D2D] hover:bg-[#E6C200] hover:shadow-md active:scale-[0.97]'
-                        } ${generating ? 'opacity-70 cursor-wait' : ''}`}
-                      >
-                        {generating
-                          ? 'Generating...'
-                          : downloadCount > 0 && downloadCount < totalLabels
-                            ? `Download first ${downloadCount} label${downloadCount === 1 ? '' : 's'}`
-                            : `Download PDF (${totalLabels} label${totalLabels === 1 ? '' : 's'})`}
-                      </button>
-                    ) : (
-                      <button
-                        onClick={() => {
-                          track('label_verified')
-                          setVerified(true)
-                        }}
-                        disabled={rowCount === 0}
-                        className={`px-8 py-2 rounded-lg font-semibold transition-all duration-200 ${
-                          rowCount === 0
-                            ? 'bg-neutral-300 dark:bg-neutral-600 text-neutral-500 dark:text-neutral-400 cursor-not-allowed'
-                            : 'bg-accent text-white hover:bg-[#d96c1e] hover:shadow-md active:scale-[0.97]'
-                        }`}
-                      >
-                        Looks good, generate all
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-        </div>
+        {inFlow && step === STEP.download && (
+          <DownloadScreen
+            layout={activeLayout}
+            totalLabels={totalLabels}
+            rowCount={printRows.length}
+            rowForLabel={rowForLabel}
+            summary={summary}
+            onEdit={handleStep}
+            sheet={sheet}
+            sheetCount={sheetCount}
+            labelsAllowed={labelsAllowed}
+            downloadCount={downloadCount}
+            generating={generating}
+            saved={saved}
+            onTestLabel={handleTestLabel}
+            onDownload={handleDownload}
+            onNewBatch={startOver}
+            onBack={() => goTo(STEP.layout)}
+          />
+        )}
       </main>
-
     </div>
   )
 }
