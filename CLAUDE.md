@@ -19,8 +19,9 @@ Local path: `C:\ccode\git-repos\barcode-auto`
 - React + Vite
 - Single-page app with a step wizard (Upload → Columns → Dimensions → Layout → Generate)
 - Spreadsheet parsing: SheetJS (xlsx)
-- Barcode rendering: JsBarcode (EAN-13, Code 128, UPC-A, Code 39). Linear only — there is no QR support and no QR library
+- Barcode rendering: JsBarcode (Code 128, Code 39, EAN-13, EAN-8, ITF-14, UPC-A). Linear only — there is no QR support and no QR library
 - PDF generation: jsPDF
+- Two print modes, chosen on the Dimensions step: label roll (one label per page, blank calibration page first) and A4 sticker sheet (many labels per page, optional start position, no calibration page). Sheet maths and presets live in `src/utils/labelSheet.js`
 - Client-side only: spreadsheets are read and labels are made in the browser. The one outside call is anonymous step tracking (PostHog, `src/utils/analytics.js`). Never add any other fetch/API calls to external services.
 
 ## Hard Rules
@@ -35,14 +36,27 @@ Local path: `C:\ccode\git-repos\barcode-auto`
 
 ## Free Tier
 
-The app has a free tier of 1,000 labels. A counter in the top-right shows remaining labels. This is tracked in localStorage. Don't modify this logic unless explicitly asked.
+50 labels per browser in total, with no monthly reset. The number lives in one place: `FREE_LIMIT` in `src/utils/usageLimiter.js`. The count is kept in localStorage.
+
+- Every label in a downloaded PDF counts, quantities included. The blank calibration page does not. A PDF that fails uses nothing.
+- Labels made from the built-in sample files never count and are never blocked.
+- The header shows "X of 50 free labels left".
+- If a job is bigger than what is left, the app offers the first labels that fit, in spreadsheet order.
+- At zero, only the PDF download is blocked (`UsageLimiter.jsx`). Every step before it still works.
+- **Unlock link:** `?unlock=CODE` gives that browser unlimited labels and hides the counter. `src/utils/unlock.js` must stay the first import in `main.jsx`, so the code is out of the address before analytics starts. This repo is public: commit only the SHA-256 hash, never the code.
+
+Don't modify this logic unless explicitly asked.
 
 ## Barcode Formats Supported
 
-- EAN-13 (default)
 - Code 128
-- UPC-A
 - Code 39
+- EAN-13 (default)
+- EAN-8 (print only)
+- ITF-14 (print only)
+- UPC-A
+
+Print only: people must already have the number. The barcode generator never offers these, because the app must not invent them.
 
 QR Code was listed here and in the UI but was never implemented — it silently
 rendered a Code 128 linear barcode. Removed. Adding it would need a new
@@ -67,9 +81,13 @@ barcode-auto/
 - [ ] "I already have barcodes" path → existing 5-step flow works unchanged
 - [ ] Barcode generator path → upload → column pick → format pick → preview → download
 - [ ] Downloaded spreadsheet has correct GENERATED_BARCODE column
-- [ ] EAN-13 check digits are mathematically valid
+- [ ] Check digits are valid in every format (`npm run test:barcodes`)
 - [ ] No duplicate barcodes in output
 - [ ] All buttons across all steps are visually highlighted (gold border/bg + hover)
-- [ ] Free tier label counter still works
+- [ ] Free tier: counter goes down by labels printed (quantities included), not by rows; failed PDFs and samples do not count
+- [ ] Free tier: a job bigger than what is left offers the first labels that fit; at zero only the PDF download is blocked
+- [ ] Unlock link: counter hidden and never blocked, still so after a refresh, code gone from the address bar; a wrong code does nothing
+- [ ] `npm run test:layout` passes
+- [ ] A4 sticker sheets: labels sit inside the stickers, the start position is respected, and roll PDFs are unchanged
 - [ ] No spreadsheet data in any network request — only the allowed tracking events
 - [ ] Dark/gold aesthetic is consistent, no style regressions

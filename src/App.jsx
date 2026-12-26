@@ -8,8 +8,11 @@ import SplashModal from './components/SplashModal'
 import LandingGate from './components/LandingGate'
 import BarcodeGenerator from './components/BarcodeGenerator'
 import ValidationGate from './components/ValidationGate'
+import UsageLimiter from './components/UsageLimiter'
 import * as XLSX from 'xlsx'
-import { generateLabelPdf } from './utils/pdfGenerator'
+import { countLabels, generateLabelPdf } from './utils/pdfGenerator'
+import { FREE_LIMIT, recordLabels, remainingLabels } from './utils/usageLimiter'
+import { sheetsNeeded } from './utils/labelSheet'
 import { validateBarcodeData } from './utils/barcodeValidator'
 import { decodeFileBuffer } from './utils/decodeFileBuffer'
 import { track, countRange } from './utils/analytics'
@@ -23,7 +26,7 @@ async function loadSampleCSV(filename) {
     : XLSX.read(decoded.data, { type: 'string', raw: false })
   const sheet = workbook.Sheets[workbook.SheetNames[0]]
   const json = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false })
-  return { headers: Object.keys(json[0]), rows: json }
+  return { headers: Object.keys(json[0]), rows: json, isSample: true }
 }
 
 const STEPS = ['upload', 'columns', 'dimensions', 'layout', 'generate']
@@ -43,6 +46,7 @@ export default function App() {
   const [parsedData, setParsedData] = useState(null)
   const [config, setConfig] = useState({})
   const [generating, setGenerating] = useState(false)
+  const [labelsLeft, setLabelsLeft] = useState(remainingLabels)
 
   // Validation gate — sits between column mapping and the rest of the wizard
   const [pendingValidation, setPendingValidation] = useState(null)
@@ -63,6 +67,13 @@ export default function App() {
     else document.documentElement.classList.remove('dark')
     localStorage.setItem('theme', dark ? 'dark' : 'light')
   }, [dark])
+
+  // Keep the counter right when labels are printed from another tab
+  useEffect(() => {
+    const refresh = () => setLabelsLeft(remainingLabels())
+    window.addEventListener('storage', refresh)
+    return () => window.removeEventListener('storage', refresh)
+  }, [])
 
   const handleSplashDismiss = useCallback(() => setShowSplash(false), [])
 
@@ -193,37 +204,45 @@ export default function App() {
   const rowCount = effectiveRows.length
   const excludedCount = excludedRows.length
   const hasQty = config.qtyCol && config.useQty
-  const totalLabels = hasQty
-    ? effectiveRows.reduce((sum, r) => sum + (parseInt(r[config.qtyCol], 10) || 1), 0)
-    : rowCount
+  const totalLabels = useMemo(
+    () => countLabels(effectiveRows, config.qtyCol, config.useQty),
+    [effectiveRows, config.qtyCol, config.useQty],
+  )
+  // Labels made from the built-in samples are always free
+  const isSample = Boolean(parsedData?.isSample)
+  const labelsAllowed = isSample ? Infinity : labelsLeft
+  const downloadCount = Math.min(totalLabels, labelsAllowed)
+  const sheet = config.dimensions?.sheet
+  const sheetCount = sheet ? sheetsNeeded(sheet, downloadCount) : 0
 
   const handleGenerate = useCallback(() => {
+    // Another tab may have used labels since this page last checked
+    const left = remainingLabels()
+    if (downloadCount === 0 || (!isSample && downloadCount > left)) {
+      setLabelsLeft(left)
+      return
+    }
     setGenerating(true)
     try {
-      const result = generateLabelPdf({
+      const { doc, labelCount } = generateLabelPdf({
         rows: effectiveRows,
-        barcodeCol: config.barcodeCol,
-        barcodeType: config.barcodeType,
         layout: config.layout,
-        dimensions: config.dimensions,
         qtyCol: config.qtyCol,
         useQty: config.useQty,
+        maxLabels: downloadCount,
       })
-      const { doc, fits } = result
-      if (!fits) {
-        const proceed = window.confirm(
-          'Warning: Some content may overflow the label edges. Try selecting fewer columns or increasing label size. Generate anyway?'
-        )
-        if (!proceed) { setGenerating(false); return }
-      }
       doc.save(`barcode-labels-${Date.now()}.pdf`)
-      track('pdf_downloaded', { labels: countRange(totalLabels), format: config.barcodeType })
+      if (!isSample) {
+        recordLabels(labelCount)
+        setLabelsLeft(remainingLabels())
+      }
+      track('pdf_downloaded', { labels: countRange(labelCount), format: config.barcodeType })
     } catch (err) {
       track('pdf_failed')
       alert('Error generating PDF: ' + err.message)
     }
     setGenerating(false)
-  }, [effectiveRows, config, totalLabels])
+  }, [effectiveRows, config, downloadCount, isSample])
 
   const handleBack = useCallback(() => {
     if (step === 0 || (fromGenerator && step === 1)) {
@@ -272,6 +291,11 @@ export default function App() {
             BarcodeAuto
           </button>
           <div className="flex items-center gap-3 text-xs">
+            {labelsLeft !== Infinity && (
+              <span className="text-sm font-semibold text-[#FFD700]">
+                {labelsLeft} of {FREE_LIMIT} free labels left
+              </span>
+            )}
             <button
               onClick={() => setDark(d => !d)}
               className="p-1.5 rounded-lg hover:bg-white/10 transition-colors"
@@ -361,14 +385,16 @@ export default function App() {
                 />
               )}
               {step === 2 && (
-                <DimensionInput onConfirm={handleDimensions} onBack={handleBack} />
+                <DimensionInput initial={config.dimensions} onConfirm={handleDimensions} onBack={handleBack} />
               )}
               {step === 3 && (
                 <LayoutPicker
                   fields={config.selectedCols}
                   barcodeCol={config.barcodeCol}
+                  barcodeType={config.barcodeType}
                   columnStyles={config.columnStyles}
                   dimensions={config.dimensions}
+                  rows={effectiveRows}
                   onConfirm={handleLayout}
                   onBack={handleBack}
                 />
@@ -376,13 +402,24 @@ export default function App() {
               {step === 4 && (
                 <div className="space-y-6">
                   <h2 className="text-xl font-bold dark:text-[#E8E8E8]">
-                    {verified ? 'Generate your labels' : 'Check one label before printing the roll'}
+                    {verified ? 'Generate your labels' : `Check one label before printing ${sheet ? 'the sheets' : 'the roll'}`}
                   </h2>
                   <p className="text-sm text-neutral-600 dark:text-neutral-300">
-                    Generating {hasQty ? `${totalLabels} labels from ${rowCount} rows` : `${rowCount} labels`}
+                    This job has {hasQty ? `${totalLabels} labels from ${rowCount} rows` : `${rowCount} labels`}
                     {excludedCount > 0 && ` (${excludedCount} row${excludedCount === 1 ? '' : 's'} excluded)`}.
-                    {' '}PDF includes 1 blank calibration page for thermal printer alignment.
+                    {' '}{!sheet
+                      ? 'PDF includes 1 blank calibration page for thermal printer alignment.'
+                      : sheetCount > 0 && `Uses ${sheetCount} A4 sheet${sheetCount === 1 ? '' : 's'}${sheet.startAt > 1 ? `, starting at sticker ${sheet.startAt}` : ''}.`}
                   </p>
+
+                  {sheet && (
+                    <p className="text-sm font-semibold text-neutral-800 dark:text-neutral-100">
+                      Print at 100% or &quot;Actual size&quot;, not &quot;Fit to page&quot;, or the labels will miss the stickers.
+                      Print on plain paper first and hold it against a sticker sheet.
+                    </p>
+                  )}
+
+                  <UsageLimiter jobLabels={totalLabels} remaining={labelsAllowed} />
 
                   {!verified && (
                     <p className="text-sm text-neutral-600 dark:text-neutral-300">
@@ -393,10 +430,7 @@ export default function App() {
 
                   <LabelPreview
                     layout={config.layout}
-                    dimensions={config.dimensions}
                     rows={effectiveRows}
-                    barcodeCol={config.barcodeCol}
-                    barcodeType={config.barcodeType}
                     minWidth={verified ? undefined : 320}
                     title={verified ? 'Label preview' : 'Verify this label'}
                   />
@@ -422,12 +456,18 @@ export default function App() {
                     {verified ? (
                       <button
                         onClick={handleGenerate}
-                        disabled={generating}
-                        className={`px-8 py-2 bg-accent text-white rounded-lg font-semibold hover:bg-[#d96c1e] hover:shadow-md transition-all duration-200 active:scale-[0.97] flex items-center gap-2 ${
-                          generating ? 'opacity-70 cursor-wait' : ''
-                        }`}
+                        disabled={generating || downloadCount === 0}
+                        className={`px-8 py-2 rounded-lg font-semibold transition-all duration-200 flex items-center gap-2 ${
+                          downloadCount === 0
+                            ? 'bg-neutral-300 dark:bg-neutral-600 text-neutral-500 dark:text-neutral-400 cursor-not-allowed'
+                            : 'bg-[#FFD700] text-[#2D2D2D] hover:bg-[#E6C200] hover:shadow-md active:scale-[0.97]'
+                        } ${generating ? 'opacity-70 cursor-wait' : ''}`}
                       >
-                        {generating ? 'Generating...' : `Download PDF (${totalLabels || rowCount} labels)`}
+                        {generating
+                          ? 'Generating...'
+                          : downloadCount > 0 && downloadCount < totalLabels
+                            ? `Download first ${downloadCount} label${downloadCount === 1 ? '' : 's'}`
+                            : `Download PDF (${totalLabels} label${totalLabels === 1 ? '' : 's'})`}
                       </button>
                     ) : (
                       <button
