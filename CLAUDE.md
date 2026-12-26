@@ -8,20 +8,32 @@ Local path: `C:\ccode\git-repos\barcode-auto`
 
 ## Aesthetic
 
-- Dark theme: background `#2D2D2D`, surface cards slightly lighter
-- Gold accent: `#FFD700` — used for active states, highlights, buttons, progress indicators
-- Font: Inter
-- Privacy badge: green border, shield icon, "Your spreadsheet stays on your computer. We never see it or store it."
-- All buttons must be visually obvious — gold border or gold background, with hover states. No unstyled text-only CTAs.
+- Dark theme by default (near-black background, slightly lighter surface cards), with a light mode behind the header toggle. All colours are tokens in `src/index.css` (`bg`, `surface`, `surface-2`, `line`, `ink`, `ink-2`, `ink-3`, `accent`, ...): use the token classes, never hard-coded hex values in components.
+- ONE accent colour: yellow `#FFD700`. No orange, no second accent. Used for primary buttons, active states, the stepper and highlights.
+- Fonts: Inter for UI text, JetBrains Mono for SKUs and barcode digits.
+- Privacy pill in the header: green shield, "Files never leave your device".
+- All buttons must be visually obvious — filled yellow (primary) or a visible border (secondary), with hover states. No unstyled text-only CTAs.
+
+## Design Rules
+
+- Text contrast at least 4.5:1, minimum font size 13px (that includes stepper labels and helper text). No grey-on-grey on dark backgrounds.
+- Every clickable thing gets `cursor: pointer` and a visible hover state. Primary = filled yellow. Secondary = visible border.
+- Dropdowns sorted alphabetically.
+- No bottom sheets. Use centred modals (`Modal` in `src/components/ui.jsx`), mobile included.
+- Responsive down to 390px with no horizontal scroll. Mobile stepper = "Step 3 of 6" plus a progress bar.
+- Back / Continue live in the bar pinned to the bottom of every step (`ActionBar`). Defaults are always set, so Continue is never disabled when you land on a step.
+- Label previews render through the same layout engine as the PDF (`layoutLabel` → `LabelSvg` / `pdfGenerator`). Never build a separate preview renderer.
+- Prices show as ZAR ("R149.99", `formatPrice` in `src/utils/fieldRoles.js`).
 
 ## Architecture
 
 - React + Vite
-- Single-page app with a step wizard (Upload → Columns → Dimensions → Layout → Generate)
+- Single-page app with a 6-step flow: Upload → Barcodes → Fields → Size → Layout → Download. One stepper in the header (`AppHeader`), one screen per step in `src/screens/`, state and wiring in `src/App.jsx`. A file that already has a barcode column skips the Barcodes step
+- Label layouts (`src/utils/layoutEngine.js`): Price tag (default), Stacked and Compact. Each field has a text emphasis (Normal / Bold / Large); text shrinks to fit and never overlaps the barcode
 - Spreadsheet parsing: SheetJS (xlsx)
 - Barcode rendering: JsBarcode (Code 128, Code 39, EAN-13, EAN-8, ITF-14, UPC-A). Linear only — there is no QR support and no QR library
 - PDF generation: jsPDF
-- Two print modes, chosen on the Dimensions step: label roll (one label per page, blank calibration page first) and A4 sticker sheet (many labels per page, optional start position, no calibration page). Sheet maths and presets live in `src/utils/labelSheet.js`
+- Two print modes, chosen on the Size step: label roll (one label per page, blank calibration page first) and A4 sticker sheet (many labels per page, optional start position, no calibration page). Sheet maths and presets live in `src/utils/labelSheet.js`
 - Client-side only: spreadsheets are read and labels are made in the browser. The one outside call is anonymous step tracking (PostHog, `src/utils/analytics.js`). Never add any other fetch/API calls to external services.
 
 ## Hard Rules
@@ -31,7 +43,7 @@ Local path: `C:\ccode\git-repos\barcode-auto`
 3. **No package installs without asking.** Don't add new npm dependencies unless the task explicitly requires it and there's no way to achieve it with existing deps.
 4. **No Vercel CLI.** This app deploys via GitHub Pages, not Vercel.
 5. **Don't touch base64 strings.** If any base64-encoded assets exist in the codebase, leave them untouched.
-6. **Preserve the existing wizard flow.** Steps 1–5 must continue to work exactly as before. New features are additive — prepend or append, don't restructure the core wizard unless explicitly told to.
+6. **Preserve the 6-step flow.** Upload → Barcodes → Fields → Size → Layout → Download must keep working. New features are additive — don't restructure the flow unless explicitly told to.
 7. **Gold buttons, always.** Every primary action button must have a gold (#FFD700) border or background with a hover state. No invisible/unstyled CTAs anywhere in the app.
 
 ## Free Tier
@@ -78,16 +90,18 @@ barcode-auto/
 ## Testing Checklist (run after any change)
 
 - [ ] Splash popup appears on first visit, respects "don't show again"
-- [ ] "I already have barcodes" path → existing 5-step flow works unchanged
-- [ ] Barcode generator path → upload → column pick → format pick → preview → download
+- [ ] File with barcodes → validation check → skips the Barcodes step → Fields → Size → Layout → Download
+- [ ] File without barcodes → Barcodes step (generated column first, NEW badge) → Fields → Size → Layout → Download
+- [ ] Preview matches the PDF for every layout (Price tag, Stacked, Compact) at small and large sizes
+- [ ] Every screen at 390px: no horizontal scroll; light mode readable
 - [ ] Downloaded spreadsheet has correct GENERATED_BARCODE column
 - [ ] Check digits are valid in every format (`npm run test:barcodes`)
 - [ ] No duplicate barcodes in output
-- [ ] All buttons across all steps are visually highlighted (gold border/bg + hover)
+- [ ] All buttons across all steps are visually highlighted (yellow fill or visible border + hover)
 - [ ] Free tier: counter goes down by labels printed (quantities included), not by rows; failed PDFs and samples do not count
 - [ ] Free tier: a job bigger than what is left offers the first labels that fit; at zero only the PDF download is blocked
 - [ ] Unlock link: counter hidden and never blocked, still so after a refresh, code gone from the address bar; a wrong code does nothing
 - [ ] `npm run test:layout` passes
 - [ ] A4 sticker sheets: labels sit inside the stickers, the start position is respected, and roll PDFs are unchanged
 - [ ] No spreadsheet data in any network request — only the allowed tracking events
-- [ ] Dark/gold aesthetic is consistent, no style regressions
+- [ ] Dark/yellow aesthetic is consistent, no style regressions
