@@ -37,7 +37,9 @@ const STYLES = {
   'large + bold': { 'RETAIL PRICE': { isLarge: true, isBold: true }, SIZE: { isLarge: true } },
 }
 
-const ROLES = { none: undefined, roles: { name: 'PRODUCT NAME', price: 'RETAIL PRICE', sku: 'SKU' } }
+const ROLE_COLUMNS = { name: 'PRODUCT NAME', price: 'RETAIL PRICE', sku: 'SKU' }
+// 'reordered': the person dragged the fields into reverse order
+const ROLES = { none: undefined, roles: ROLE_COLUMNS, reordered: ROLE_COLUMNS }
 
 const doc = new jsPDF({ unit: 'mm' })
 function box(el) {
@@ -92,6 +94,7 @@ for (const size of SIZES) {
           const layouts = generateLayouts({
             fields: [...COLUMNS.slice(0, count), 'BARCODE'],
             barcodeCol: 'BARCODE', barcodeType, columnStyles, rows, roles,
+            fieldOrder: roleName === 'reordered' ? COLUMNS.slice(0, count).reverse() : undefined,
             dimensions: { width: size[0], height: size[1] },
           })
           for (const layout of layouts) {

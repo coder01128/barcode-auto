@@ -31,7 +31,9 @@ const SINGLE_LINE_PREFERENCE = 0.75
 // stacked instead, the same way on every label.
 //
 // `order` lists roles ({ name, price, sku } columns from the caller) to put
-// first. Fields without a role keep the order they were picked in.
+// first, top to bottom. Fields without a role keep the order they were picked
+// in. A `fieldOrder` from the caller (the person dragged the fields into an
+// order) replaces `order` in every template.
 const LAYOUT_TEMPLATES = [
   {
     id: 'price-tag',
@@ -39,7 +41,7 @@ const LAYOUT_TEMPLATES = [
     description: 'Big, easy-to-read price. Name and SKU on top, barcode below.',
     align: 'left',
     rows: 'price-tag',
-    order: ['name', 'price', 'sku'],
+    order: ['name', 'sku', 'price'],
     largeScale: 1.8,
     barcodeShare: 0.45,
   },
@@ -139,8 +141,18 @@ function makeFields(columns, columnStyles, largeScale = LARGE_SCALE) {
   }))
 }
 
-/** Fields in the order a template shows them: its roles first, then the rest. */
-function orderFields(template, fields, roles) {
+/**
+ * Fields in the order a template shows them, top to bottom: the caller's own
+ * order when there is one, otherwise the template's roles first, then the rest.
+ */
+function orderFields(template, fields, roles, fieldOrder) {
+  if (fieldOrder?.length) {
+    const pos = (f) => {
+      const i = fieldOrder.indexOf(f.column)
+      return i < 0 ? fieldOrder.length : i
+    }
+    return [...fields].sort((a, b) => pos(a) - pos(b))
+  }
   if (!template.order || !roles) return fields
   const first = template.order
     .map((role) => fields.find((f) => f.column === roles[role]))
@@ -163,11 +175,21 @@ function planRows(template, fields, roles) {
   }
   if (template.rows === 'compact') {
     add(fields.length > 0 ? 0 : -1, fields.length > 1 ? 1 : -1)
-  } else {
-    add(at('name'), at('sku'))
-    if (!used.has(at('price'))) add(at('price'), -1)
+    fields.forEach((_, i) => { if (!used.has(i)) rows.push({ left: i }) })
+    return rows
   }
-  fields.forEach((_, i) => { if (!used.has(i)) rows.push({ left: i }) })
+  // Price tag: rows follow the field order. Name with the SKU straight after
+  // it share a row (SKU on the right) when they fit side by side.
+  const name = at('name')
+  const sku = at('sku')
+  for (let i = 0; i < fields.length; i++) {
+    if (i === name && sku === i + 1) {
+      add(i, i + 1)
+      i++
+    } else {
+      add(i, -1)
+    }
+  }
   return rows
 }
 
@@ -516,7 +538,7 @@ function findFieldsToRemove(fields, tryFields, heightOf) {
  *
  * `badBarcode` is the first value that cannot be drawn as a barcode, or null.
  */
-export function generateLayouts({ fields, barcodeCol, barcodeType, columnStyles, dimensions, rows, roles }) {
+export function generateLayouts({ fields, barcodeCol, barcodeType, columnStyles, dimensions, rows, roles, fieldOrder }) {
   const columns = (fields ?? []).filter((f) => f !== barcodeCol)
   const cache = new Map()
   const cellFor = (row, field) => {
@@ -530,7 +552,7 @@ export function generateLayouts({ fields, barcodeCol, barcodeType, columnStyles,
   const badBarcode = badRow ? String(badRow[barcodeCol] ?? '') : null
 
   return LAYOUT_TEMPLATES.map((template) => {
-    const allFields = orderFields(template, makeFields(columns, columnStyles, template.largeScale), roles)
+    const allFields = orderFields(template, makeFields(columns, columnStyles, template.largeScale), roles, fieldOrder)
     const shown = (list) => list.slice(0, template.maxFields ?? list.length)
     const trySolve = (list) => {
       const used = shown(list)

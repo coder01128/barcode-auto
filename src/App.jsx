@@ -84,6 +84,8 @@ export default function App() {
   const [gate, setGate] = useState(null)
 
   const [selected, setSelected] = useState([])
+  // true once the fields were dragged into an order: every layout then follows `selected`
+  const [customOrder, setCustomOrder] = useState(false)
   const [styles, setStyles] = useState({})
   const [useQty, setUseQty] = useState(true)
   const [size, setSize] = useState(initialSize)
@@ -172,6 +174,7 @@ export default function App() {
 
     setData(parsed)
     setSelected([...new Set(fields)])
+    setCustomOrder(sameFile && savedCols.customOrder === true)
     setStyles({ ...defaults, ...savedStyles })
     setUseQty(typeof savedCols.useQty === 'boolean' ? savedCols.useQty : true)
     setReached(STEP.upload)
@@ -293,8 +296,9 @@ export default function App() {
       dimensions: engineDims,
       rows: printRows,
       roles,
+      fieldOrder: customOrder ? fields : undefined,
     })
-  }, [job, bc, fields, columnStyles, engineDims, printRows, roles])
+  }, [job, bc, fields, columnStyles, engineDims, printRows, roles, customOrder])
 
   const chosenLayout = layouts.find((l) => l.id === layoutId)
   // Everywhere but the Layout step, fall back to a layout that fits
@@ -336,11 +340,17 @@ export default function App() {
     setStyles((s) => (s[col] ? s : { ...s, [col]: col === roles.price ? 'large' : 'normal' }))
   }, [roles.price])
 
+  /** The fields dragged into a new order, top to bottom. */
+  const reorderFields = useCallback((order) => {
+    setSelected((list) => [...order.filter((c) => list.includes(c)), ...list.filter((c) => !order.includes(c))])
+    setCustomOrder(true)
+  }, [])
+
   const saveSettings = useCallback(() => {
-    writeJson(COL_SAVE_KEY, { selectedColumns: fields, barcodeCol, barcodeType: bc?.format, useQty, styles })
+    writeJson(COL_SAVE_KEY, { selectedColumns: fields, customOrder, barcodeCol, barcodeType: bc?.format, useQty, styles })
     writeJson(LAYOUT_SAVE_KEY, { selectedLayoutId: activeLayout?.id })
     setSaved(true)
-  }, [fields, barcodeCol, bc, useQty, styles, activeLayout])
+  }, [fields, customOrder, barcodeCol, bc, useQty, styles, activeLayout])
 
   const handleDownload = useCallback(() => {
     // Another tab may have used labels since this page last checked
@@ -443,7 +453,7 @@ export default function App() {
       ? (IN_STORE_PREFIX[bc.format] ? `${barcodeTypeName(bc.format)}, in-store` : `${barcodeTypeName(bc.format)}, made from ${columnLabel(bc.sourceCol)}`)
       : `${barcodeTypeName(bc.format)}, from your file`
     return [
-      { label: 'Fields', value: fields.length ? fields.map(columnLabel).join(', ') : 'Barcode only', step: STEP.fields },
+      { label: 'Fields', value: activeLayout.fields.length ? activeLayout.fields.map((f) => columnLabel(f.column)).join(', ') : 'Barcode only', step: STEP.fields },
       {
         label: 'Size',
         value: sheet
@@ -455,7 +465,7 @@ export default function App() {
       { label: 'Barcode', value: madeFrom, step: STEP.barcodes },
       { label: 'Copies', value: qtyCol && useQty ? `One per unit (${columnLabel(qtyCol)})` : 'One per product', step: STEP.fields },
     ]
-  }, [job, bc, fields, sheet, dimensions, activeLayout, qtyCol, useQty])
+  }, [job, bc, sheet, dimensions, activeLayout, qtyCol, useQty])
 
   // ------------------------------------------------------------ render
 
@@ -514,6 +524,7 @@ export default function App() {
             selected={fields}
             styles={styles}
             onToggle={toggleField}
+            onReorder={reorderFields}
             onStyle={(col, v) => setStyles((s) => ({ ...s, [col]: v }))}
             qtyCol={qtyCol}
             useQty={useQty}

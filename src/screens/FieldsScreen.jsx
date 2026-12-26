@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import ActionBar, { ACTION_BAR_SPACE } from '../components/ActionBar'
 import { Icon } from '../components/icons'
 import { LabelImage, LiveDot, Pager, Stage, StageProblem } from '../components/LabelStage'
@@ -32,8 +32,97 @@ function Chip({ on, children, onClick }) {
   )
 }
 
+/**
+ * The fields on the label, top to bottom. Drag a row by its handle (mouse or
+ * touch) or focus the handle and use the up and down arrow keys to move it.
+ */
+function FieldOrderList({ order, hidden, styles, onStyle, onReorder, barcodeCol }) {
+  const rowsRef = useRef({})
+  const [dragging, setDragging] = useState(null)
+  const [announce, setAnnounce] = useState('')
+
+  const moveTo = (col, index) => {
+    const rest = order.filter((c) => c !== col)
+    const at = Math.max(0, Math.min(rest.length, index))
+    const next = [...rest.slice(0, at), col, ...rest.slice(at)]
+    if (next.some((c, i) => c !== order[i])) {
+      onReorder(next)
+      setAnnounce(`${columnLabel(col)}, position ${at + 1} of ${order.length}`)
+    }
+  }
+
+  const onPointerDown = (e, col) => {
+    if (e.button !== undefined && e.button !== 0) return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture?.(e.pointerId)
+    setDragging(col)
+  }
+  const onPointerMove = (e, col) => {
+    if (dragging !== col) return
+    // New spot: after every other row whose middle is above the pointer
+    const index = order
+      .filter((c) => c !== col)
+      .filter((c) => {
+        const r = rowsRef.current[c]?.getBoundingClientRect()
+        return r && r.top + r.height / 2 < e.clientY
+      }).length
+    moveTo(col, index)
+  }
+  const endDrag = () => setDragging(null)
+
+  const onKeyDown = (e, col) => {
+    const i = order.indexOf(col)
+    if (e.key === 'ArrowUp' && i > 0) { e.preventDefault(); moveTo(col, i - 1) }
+    if (e.key === 'ArrowDown' && i < order.length - 1) { e.preventDefault(); moveTo(col, i + 1) }
+  }
+
+  return (
+    <>
+      <ul className="divide-y divide-line">
+        {order.map((c) => (
+          <li
+            key={c}
+            ref={(el) => { rowsRef.current[c] = el }}
+            className={`flex flex-wrap items-center gap-x-3 gap-y-2 py-3 -mx-2 px-2 rounded-lg transition-colors ${
+              dragging === c ? 'bg-surface-2 ring-2 ring-accent' : ''
+            }`}
+          >
+            <button
+              type="button"
+              aria-label={`Move ${columnLabel(c)}. Use the up and down arrow keys.`}
+              title="Drag to reorder"
+              onPointerDown={(e) => onPointerDown(e, c)}
+              onPointerMove={(e) => onPointerMove(e, c)}
+              onPointerUp={endDrag}
+              onPointerCancel={endDrag}
+              onKeyDown={(e) => onKeyDown(e, c)}
+              className={`flex h-10 w-8 shrink-0 items-center justify-center rounded-md text-ink-2 hover:text-ink hover:bg-surface-2 touch-none ${
+                dragging === c ? 'cursor-grabbing' : 'cursor-grab'
+              }`}
+            >
+              <Icon name="grip" className="w-5 h-5" strokeWidth={3} />
+            </button>
+            <span className="flex-1 min-w-0">
+              <span className="block text-[16px] text-ink truncate">{columnLabel(c)}</span>
+              {hidden.includes(c) && <span className="block text-sm text-ink-2">Not shown in this layout</span>}
+            </span>
+            <div className="w-full pl-11 sm:w-auto sm:pl-0">
+              <Segmented label={`${columnLabel(c)} text`} value={styles[c] ?? 'normal'} onChange={(v) => onStyle(c, v)} options={EMPHASIS} />
+            </div>
+          </li>
+        ))}
+        <li className="flex items-center gap-3 py-3 -mx-2 px-2 text-ink-2">
+          <span className="flex h-10 w-8 shrink-0 items-center justify-center"><Icon name="lock" className="w-4 h-4" /></span>
+          <span className="text-[16px]">{columnLabel(barcodeCol)} · always at the bottom</span>
+        </li>
+      </ul>
+      <p className="sr-only" aria-live="polite">{announce}</p>
+    </>
+  )
+}
+
 export default function FieldsScreen({
-  columns, barcodeCol, selected, styles, onToggle, onStyle,
+  columns, barcodeCol, selected, styles, onToggle, onStyle, onReorder,
   qtyCol, useQty, onUseQty, rowCount, totalLabels,
   layout, rows, onChangeSize, onBack, onContinue,
   barcode, barcodeHeaders, onChangeBarcode,
@@ -44,6 +133,10 @@ export default function FieldsScreen({
   const typeInfo = BARCODE_TYPES.find((t) => t.id === barcode?.format)
   const row = rows[Math.min(index, rows.length - 1)]
   const unselected = columns.filter((c) => !selected.includes(c))
+  // Top to bottom as the label prints them; fields this layout leaves out go last
+  const shownCols = layout.fields.map((f) => f.column).filter((c) => selected.includes(c))
+  const hidden = selected.filter((c) => !shownCols.includes(c))
+  const order = [...shownCols, ...hidden]
   const problem = fitMessage(layout, columnLabel)
   const { width, height } = layout.dimensions
   const labels = `${totalLabels} label${totalLabels === 1 ? '' : 's'}`
@@ -104,19 +197,18 @@ export default function FieldsScreen({
               </div>
             </Card>
 
-            {selected.length > 0 && (
-              <Card className="p-5">
-                <h2 className="mb-2 text-[15px] font-semibold text-ink-2">Text emphasis</h2>
-                <div className="divide-y divide-line">
-                  {selected.map((c) => (
-                    <div key={c} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                      <span className="text-[16px] text-ink">{columnLabel(c)}</span>
-                      <Segmented label={`${columnLabel(c)} text`} value={styles[c] ?? 'normal'} onChange={(v) => onStyle(c, v)} options={EMPHASIS} />
-                    </div>
-                  ))}
-                </div>
-              </Card>
-            )}
+            <Card className="p-5">
+              <h2 className="text-[15px] font-semibold text-ink-2">On the label, top to bottom</h2>
+              <p className="mt-0.5 mb-2 text-sm text-ink-2">Drag to change the order. Pick how big each one prints.</p>
+              <FieldOrderList
+                order={order}
+                hidden={hidden}
+                styles={styles}
+                onStyle={onStyle}
+                onReorder={onReorder}
+                barcodeCol={barcodeCol}
+              />
+            </Card>
 
             {qtyCol && (
               <Card className="p-5 flex items-center justify-between gap-4">
