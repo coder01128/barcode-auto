@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf'
 import { layoutLabel } from './layoutEngine'
 import { renderBarcode } from './barcodeRender'
+import { darkRuns } from './matrixRender'
 import { A4, stickerPosition, stickersPerSheet } from './labelSheet'
 
 /** Labels printed for one row. */
@@ -44,16 +45,15 @@ export function generateLabelPdf({ rows, layout, qtyCol, useQty, maxLabels = Inf
   // On a roll, page 1 is the blank calibration page. Sheets have none: it would waste stickers.
   let previousRow = null
   let elements = []
-  let barcodeImage = null
+  let images = new Map()
 
   expandedRows.forEach((row, index) => {
     if (row !== previousRow) {
       elements = layoutLabel(layout, row)
-      const barcode = elements.find((el) => el.type === 'barcode')
-      if (!barcode) {
+      if (!elements.some((el) => el.type === 'barcode' || el.type === 'matrix')) {
         throw new Error(`No barcode can be made from "${row[layout.barcodeCol] ?? ''}". Fix or exclude that row.`)
       }
-      barcodeImage = renderBarcode(barcode)
+      images = new Map(elements.filter((el) => el.type === 'barcode').map((el) => [el, renderBarcode(el)]))
       previousRow = row
     }
 
@@ -71,8 +71,14 @@ export function generateLabelPdf({ rows, layout, qtyCol, useQty, maxLabels = Inf
         doc.setFontSize(el.fontSize)
         doc.setFont('helvetica', el.fontWeight)
         doc.text(el.text, origin.x + el.x, origin.y + el.y)
+      } else if (el.type === 'matrix') {
+        // 2D code as filled rectangles: sharp on any printer
+        doc.setFillColor(0, 0, 0)
+        darkRuns(el.dark).forEach((r) => {
+          doc.rect(origin.x + el.x + r.x * el.module, origin.y + el.y + r.y * el.module, r.w * el.module, el.module, 'F')
+        })
       } else {
-        doc.addImage(barcodeImage, 'PNG', origin.x + el.x, origin.y + el.y, el.width, el.height, undefined, 'FAST')
+        doc.addImage(images.get(el), 'PNG', origin.x + el.x, origin.y + el.y, el.width, el.height, undefined, 'FAST')
       }
     })
   })

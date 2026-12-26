@@ -60,11 +60,14 @@ export function maxBarcodeWidth(type, boxWidth) {
   return Math.min(boxWidth, MAX_MODULE_MM[type] * (modules + 2 * SIDE_MARGIN_MODULES))
 }
 
+/** White space a format needs either side, in narrow-bar widths, beyond its own image margin. */
+export const extraQuiet = (type) => Math.max(0, (QUIET_MODULES[type] ?? 10) - SIDE_MARGIN_MODULES)
+
 /**
  * Size and centre one barcode.
  * @returns {object|null} null when the value cannot be encoded
  */
-export function layoutBarcode({ value, type, y, height, boxWidth, labelWidth }) {
+export function layoutBarcode({ value, type, y, height, boxWidth, labelWidth, x }) {
   const text = encodableValue(value, type)
   const code = encode(text, type)
   if (!code) return null
@@ -91,7 +94,8 @@ export function layoutBarcode({ value, type, y, height, boxWidth, labelWidth }) 
     type: 'barcode',
     value: text,
     barcodeType: type,
-    x: (labelWidth - width) / 2,
+    // Centred on the label, unless the caller gives a left edge (dual marking)
+    x: x ?? (labelWidth - width) / 2,
     y,
     width,
     height,

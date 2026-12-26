@@ -9,9 +9,11 @@
     "lint": "eslint .",
     "test:layout": "node scripts/check-layout.mjs",
     "test:barcodes": "node scripts/check-barcodes.mjs",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:gs1": "node scripts/check-gs1.mjs"
   },
   "dependencies": {
+    "bwip-js": "^4.11.4",
     "jsbarcode": "^3.12.3",
     "jspdf": "^4.2.1",
     "react": "^19.2.6",

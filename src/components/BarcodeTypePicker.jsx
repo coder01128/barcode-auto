@@ -16,6 +16,7 @@ export default function BarcodeTypePicker({
   const badge = (id) => {
     if (mode === 'existing' && id === detected) return 'Matches your numbers'
     if (mode === 'generate' && id === 'ean13') return 'Most shop tills'
+    if (BARCODE_TYPES.find((t) => t.id === id)?.twoD) return 'New: 2D'
     return null
   }
 

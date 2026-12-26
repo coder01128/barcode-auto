@@ -5,6 +5,8 @@ export const BARCODE_TYPES = [
   { id: 'code39', name: 'Code 39', description: 'capital letters and numbers, older systems', canGenerate: true },
   { id: 'ean13', name: 'EAN-13', description: 'shop products, 13 digits', canGenerate: true },
   { id: 'ean8', name: 'EAN-8', description: 'very small packs, 8 digits', canGenerate: false },
+  { id: 'gs1dm', name: 'GS1 DataMatrix', description: '2D square: product number plus batch and dates', canGenerate: false, twoD: true },
+  { id: 'gs1qr', name: 'GS1 Digital Link QR', description: '2D: scans at tills, opens a web page on phones', canGenerate: false, twoD: true },
   { id: 'itf14', name: 'ITF-14', description: 'cartons and outer boxes, 14 digits', canGenerate: false },
   { id: 'upca', name: 'UPC-A', description: 'US and Canadian products, 12 digits', canGenerate: true },
 ]
@@ -16,6 +18,9 @@ export function suggestBarcodeFormat(digitCount) {
   if (digitCount === 12) return 'upca'
   return 'code128'
 }
+
+/** 2D types: GS1 DataMatrix and GS1 Digital Link QR. They carry a GTIN and optional batch and dates. */
+export const isTwoD = (id) => id === 'gs1dm' || id === 'gs1qr'
 
 export const barcodeTypeName = (id) => BARCODE_TYPES.find((t) => t.id === id)?.name ?? id
 

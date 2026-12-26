@@ -5,7 +5,9 @@
 //   layoutLabel()      places one row's text and barcode using those sizes
 
 import { jsPDF } from 'jspdf'
-import { canDrawBarcode, layoutBarcode, maxBarcodeWidth } from './barcodeRender.js'
+import { canDrawBarcode, extraQuiet, layoutBarcode, maxBarcodeWidth } from './barcodeRender.js'
+import { encodeMatrix, QUIET_SQUARES } from './matrixRender.js'
+import { DEFAULT_DOMAIN, digitalLink, elementString, gs1PartsForRow, hriLines, linearForGtin } from './gs1.js'
 
 export const PT_TO_MM = 0.3528
 
@@ -538,7 +540,8 @@ function findFieldsToRemove(fields, tryFields, heightOf) {
  *
  * `badBarcode` is the first value that cannot be drawn as a barcode, or null.
  */
-export function generateLayouts({ fields, barcodeCol, barcodeType, columnStyles, dimensions, rows, roles, fieldOrder }) {
+export function generateLayouts({ fields, barcodeCol, barcodeType, columnStyles, dimensions, rows, roles, fieldOrder, gs1 }) {
+  const twoD = TWO_D_TYPES.includes(barcodeType)
   const columns = (fields ?? []).filter((f) => f !== barcodeCol)
   const cache = new Map()
   const cellFor = (row, field) => {
@@ -548,8 +551,23 @@ export function generateLayouts({ fields, barcodeCol, barcodeType, columnStyles,
     return cache.get(key)
   }
 
-  const badRow = rows.find((row) => !canDrawBarcode(row[barcodeCol], barcodeType))
-  const badBarcode = badRow ? String(badRow[barcodeCol] ?? '') : null
+  // 2D codes: the first row whose GS1 data cannot go in a code, then the rows
+  // with the most data, which make the biggest codes, for the size check
+  let badBarcode = null
+  let badGs1 = null
+  let biggest = []
+  if (twoD) {
+    const withParts = []
+    for (let i = 0; i < rows.length; i++) {
+      const { parts, problem } = gs1PartsForRow(rows[i], barcodeCol, gs1)
+      if (problem) { badGs1 = { row: i + 1, ...problem }; break }
+      withParts.push({ row: rows[i], length: codePayloads(parts, barcodeType, gs1)[0].text.length })
+    }
+    biggest = withParts.sort((a, b) => b.length - a.length).slice(0, 3).map((p) => p.row)
+  } else {
+    const badRow = rows.find((row) => !canDrawBarcode(row[barcodeCol], barcodeType))
+    badBarcode = badRow ? String(badRow[barcodeCol] ?? '') : null
+  }
 
   return LAYOUT_TEMPLATES.map((template) => {
     const allFields = orderFields(template, makeFields(columns, columnStyles, template.largeScale), roles, fieldOrder)
@@ -576,6 +594,22 @@ export function generateLayouts({ fields, barcodeCol, barcodeType, columnStyles,
       sizes,
       removeFields: [],
       badBarcode,
+      badGs1,
+      gs1: twoD ? gs1 ?? {} : null,
+      codeProblem: null,
+    }
+    // A 2D code needs room of its own: check the biggest ones fit the space left for it
+    if (sizes && twoD && !badGs1) {
+      for (const row of biggest) {
+        const { problem, tooNarrowForDual } = placeCode2D(layout, row)
+        if (problem) {
+          layout.fits = false
+          layout.removeFields = null
+          layout.codeProblem = problem
+          layout.dualTooNarrow = Boolean(tooNarrowForDual)
+          break
+        }
+      }
     }
     if (!sizes) {
       const width = columnWidth(dimensions, 1)
@@ -648,6 +682,7 @@ export function layoutLabel(layout, row) {
 
 function barcodeFor(layout, row) {
   const { sizes, dimensions: dims } = layout
+  if (TWO_D_TYPES.includes(layout.barcodeType)) return placeCode2D(layout, row).elements
   const barcode = layoutBarcode({
     value: row[layout.barcodeCol],
     type: layout.barcodeType,
@@ -657,6 +692,149 @@ function barcodeFor(layout, row) {
     labelWidth: dims.width,
   })
   return barcode ? [barcode] : []
+}
+
+// ------------------------------------------------------------------ 2D codes
+
+const TWO_D_TYPES = ['gs1dm', 'gs1qr']
+
+// Square sizes, mm. Whole 203 dpi printer dots (0.125 mm), so every square
+// prints the same size. GS1 asks for at least 0.396 mm at shop tills; smaller
+// squares still scan on camera scanners, down to two dots.
+const SQUARE_STEP = 0.125
+const MAX_SQUARE = 0.75
+const MIN_SQUARE = 0.25
+const RETAIL_SQUARE = 0.396
+const NOMINAL_SQUARE = 0.5
+// 1D bars next to a 2D code: GS1's smallest EAN/UPC (80 %) and its normal size
+const MIN_LINEAR = { ean13: 0.264, ean8: 0.264, upca: 0.264, itf14: 0.495 }
+const NOMINAL_LINEAR = { ean13: 0.33, ean8: 0.33, upca: 0.33, itf14: 0.635 }
+const HRI_GAP = 1.5 // between a 2D code and its text, mm
+
+/** What goes in the code, best first: a QR falls back to a Data Matrix with the same link. */
+function codePayloads(parts, type, gs1) {
+  if (type === 'gs1qr') {
+    const uri = digitalLink(parts, gs1?.domain || DEFAULT_DOMAIN)
+    return [{ kind: 'gs1dlqrcode', text: uri }, { kind: 'gs1dldatamatrix', text: uri }]
+  }
+  return [{ kind: 'gs1datamatrix', text: elementString(parts) }]
+}
+
+const floorTo = (v, step) => Math.floor(v / step + EPS) * step
+
+function matrixElement(code, x, y, square) {
+  const quiet = QUIET_SQUARES[code.kind]
+  return {
+    type: 'matrix',
+    kind: code.kind,
+    x: x + quiet * square,
+    y: y + quiet * square,
+    width: code.size * square,
+    height: code.size * square,
+    module: square,
+    quiet,
+    dark: code.dark,
+    // the code plus its white border: nothing else may be drawn in here
+    outer: { x, y, width: (code.size + 2 * quiet) * square, height: (code.size + 2 * quiet) * square },
+    belowRetail: square < RETAIL_SQUARE - EPS,
+  }
+}
+
+/** Biggest square size that fits `side` mm, border included, or 0. */
+function squareFor(code, side) {
+  const square = Math.min(MAX_SQUARE, floorTo(side / (code.size + 2 * QUIET_SQUARES[code.kind]), SQUARE_STEP))
+  return square >= MIN_SQUARE - EPS ? square : 0
+}
+
+/** The 2D code's data as text beside it, sized to the space, or [] if it cannot fit. */
+function hriText(parts, x, y, width, height) {
+  const lines = hriLines(parts)
+  const widest = Math.max(...lines.map((l) => textWidth(l, false)))
+  const font = Math.min(8, width / (widest * PT_TO_MM), height / (lines.length * LINE * PT_TO_MM))
+  if (!(font >= MIN_FONT - EPS)) return []
+  const size = Math.floor(font * 10) / 10
+  const em = size * PT_TO_MM
+  return lines.map((text, i) => ({
+    type: 'text',
+    column: null,
+    text,
+    x,
+    y: y + ASCENT * em + i * LINE * em,
+    width: textWidth(text, false) * em,
+    fontSize: size,
+    fontWeight: 'normal',
+  }))
+}
+
+/**
+ * The code area for a 2D type, in the barcode's place at the bottom.
+ *   2D only:      the code on the left, its data as text beside it
+ *   Dual marking: the EAN-13 / UPC-A on the left, the 2D code on the right
+ * @returns {{ elements: object[], problem: string|null, tooNarrowForDual?: boolean }}
+ */
+function placeCode2D(layout, row) {
+  const { sizes, dimensions: dims, gs1 } = layout
+  const { parts } = gs1PartsForRow(row, layout.barcodeCol, gs1 ?? {})
+  if (!parts) return { elements: [], problem: null } // reported as badGs1
+  const left = SAFE
+  const top = sizes.barcodeY
+  const width = dims.width - SAFE * 2
+  const height = sizes.barcodeH
+
+  const codes = codePayloads(parts, layout.barcodeType, gs1).map((p) => ({ ...p, ...encodeMatrix(p.kind, p.text) }))
+  const broken = codes.find((c) => c.error)
+  if (broken) return { elements: [], problem: `This product's data cannot go in a 2D code: ${broken.error}` }
+
+  if (!gs1?.dual) {
+    for (const code of codes) {
+      const square = squareFor(code, Math.min(height, width))
+      if (!square) continue
+      const m = matrixElement(code, left, top + (height - (code.size + 2 * QUIET_SQUARES[code.kind]) * square) / 2, square)
+      m.fellBack = code !== codes[0]
+      const textX = m.outer.x + m.outer.width + HRI_GAP
+      const text = hriText(parts, textX, m.outer.y, left + width - textX, m.outer.height)
+      return { elements: [m, ...text], problem: null }
+    }
+    return { elements: [], problem: 'The 2D code does not fit the space left for it. Pick a taller label, or turn off a field.' }
+  }
+
+  // Dual marking: try each square size, keep the one that gives both codes the most of their normal size
+  const linear = linearForGtin(parts.gtin)
+  let best = null
+  for (const code of codes) {
+    const most = squareFor(code, height)
+    for (let square = most; square >= MIN_SQUARE - EPS; square -= SQUARE_STEP) {
+      const side = (code.size + 2 * QUIET_SQUARES[code.kind]) * square
+      let box = width - side
+      let bars = null
+      for (let pass = 0; pass < 2 && box > 0; pass++) {
+        bars = layoutBarcode({ value: linear.value, type: linear.type, y: top, height, boxWidth: box, labelWidth: dims.width, x: left })
+        if (!bars) break
+        const clear = extraQuiet(linear.type) * bars.module
+        if (bars.width + clear <= width - side + EPS) break
+        box = width - side - clear
+        bars = null
+      }
+      if (!bars || bars.module < MIN_LINEAR[linear.type] - EPS) continue
+      const score = Math.min(square / NOMINAL_SQUARE, bars.module / NOMINAL_LINEAR[linear.type])
+      if (!best || score > best.score + EPS) best = { score, code, square, side, bars }
+    }
+    if (best) break // a QR that fits beats the Data Matrix fallback
+  }
+  if (!best) {
+    const smallest = codes.map((c) => (c.size + 2 * QUIET_SQUARES[c.kind]) * MIN_SQUARE).sort((a, b) => a - b)[0]
+    const bars = layoutBarcode({ value: linear.value, type: linear.type, y: top, height, boxWidth: 1000, labelWidth: 1000, x: 0 })
+    const barsWidth = bars ? (bars.width / bars.module) * MIN_LINEAR[linear.type] : 0
+    const need = Math.ceil(smallest + barsWidth + extraQuiet(linear.type) * MIN_LINEAR[linear.type] + SAFE * 2)
+    return {
+      elements: [],
+      tooNarrowForDual: true,
+      problem: `Both barcodes side by side need a label at least ${need} mm wide. Pick a wider size, or turn off the ${linear.type === 'upca' ? 'UPC-A' : linear.type === 'ean8' ? 'EAN-8' : linear.type === 'itf14' ? 'ITF-14' : 'EAN-13'} next to the 2D code.`,
+    }
+  }
+  const m = matrixElement(best.code, left + width - best.side, top + (height - best.side) / 2, best.square)
+  m.fellBack = best.code !== codes[0]
+  return { elements: [best.bars, m], problem: null }
 }
 
 /** Template ids in the order the app offers them. */

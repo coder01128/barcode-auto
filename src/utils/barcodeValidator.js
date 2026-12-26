@@ -65,6 +65,7 @@ export function normalizeValue(raw) {
 export function proposedFixForRow(raw, symbology) {
   const normalized = normalizeValue(raw)
   if (lostLeadingZero(normalized, symbology)) return `0${normalized}`
+  if (TWO_D.includes(symbology) && /^\d+$/.test(normalized) && gs1LostLeadingZero(normalized)) return `0${normalized}`
   return symbology === 'code39' ? normalized.toUpperCase() : normalized
 }
 
@@ -96,6 +97,15 @@ export function toDisplayValue(raw) {
 const FULL_LENGTH = {
   ean8: { name: 'EAN-8', digits: 8 },
   itf14: { name: 'ITF-14', digits: 14 },
+}
+
+// 2D GS1 codes: the column holds GTINs. The same GTIN on several rows is
+// normal there (one row per batch or serial number), so it is not a duplicate.
+const TWO_D = ['gs1dm', 'gs1qr']
+
+/** A UPC-A or EAN-8 whose leading 0 the spreadsheet dropped (11 or 7 digits). */
+function gs1LostLeadingZero(normalized) {
+  return (normalized.length === 11 || normalized.length === 7) && hasValidCheckDigit(`0${normalized}`)
 }
 
 /** True when a number one digit short is already valid once a leading 0 is put back. */
@@ -181,6 +191,23 @@ function findBlockingIssue(rowIndex, raw, normalized, symbology) {
     }
   }
 
+  if (TWO_D.includes(symbology)) {
+    if (/^\d+$/.test(normalized) && gs1LostLeadingZero(normalized)) return null // a warning offers the fix
+    if (!/^\d+$/.test(normalized) || ![8, 12, 13, 14].includes(normalized.length)) {
+      const nonDigits = normalized.replace(/\d/g, '')
+      const msg = nonDigits.length > 0
+        ? `A GTIN allows digits only - found non-digit character${plural(nonDigits.length)}: ${quoteList([...nonDigits])}`
+        : `A GTIN has 8, 12, 13 or 14 digits - this has ${normalized.length}`
+      return entry(rowIndex, raw, 'GTIN_FORMAT', msg, null)
+    }
+    if (!hasValidCheckDigit(normalized)) {
+      const correct = checkDigit(normalized.slice(0, -1))
+      return entry(rowIndex, raw, 'GTIN_CHECKSUM',
+        `Check digit is wrong - should be ${correct}, not ${normalized.slice(-1)}`,
+        normalized.slice(0, -1) + correct)
+    }
+  }
+
   if (symbology === 'code39') {
     const upper = normalized.toUpperCase()
     if (!CODE39_RE.test(upper)) {
@@ -242,6 +269,11 @@ function findWarnings(rowIndex, raw, normalized, symbology) {
       `Only ${normalized.length} of ${digits} digits - your spreadsheet probably dropped a 0 from the front of this ${name}. Accept the fix to put it back, or keep it to add a check digit to the end instead`,
       `0${normalized}`))
   }
+  if (TWO_D.includes(symbology) && /^\d+$/.test(normalized) && gs1LostLeadingZero(normalized)) {
+    warnings.push(entry(rowIndex, raw, 'LEADING_ZERO',
+      `Only ${normalized.length} digits - your spreadsheet probably dropped a 0 from the front of this ${normalized.length === 11 ? 'UPC-A' : 'EAN-8'}. Accept the fix to put it back`,
+      `0${normalized}`))
+  }
   if (symbology === 'code39' && /[a-z]/.test(str)) {
     warnings.push(entry(rowIndex, raw, 'CODE39_LOWERCASE',
       'Code 39 only supports uppercase - the encoded barcode will differ from your spreadsheet',
@@ -288,7 +320,7 @@ export function findDuplicateGroups(values) {
 
 /**
  * @param {string[]} values     barcode column value per row, in row order
- * @param {string} symbology    one of: ean13 | ean8 | upca | itf14 | code128 | code39
+ * @param {string} symbology    one of: ean13 | ean8 | upca | itf14 | code128 | code39 | gs1dm | gs1qr
  * @returns {{ blocked: object[], warned: object[], clean: number[] }}
  */
 export function validateBarcodeData(values, symbology) {
@@ -297,9 +329,11 @@ export function validateBarcodeData(values, symbology) {
 
   // rowIndex -> how many rows share this value
   const dupSize = new Map()
-  findDuplicateGroups(list).forEach(({ rows }) => {
-    rows.forEach((r) => dupSize.set(r, rows.length))
-  })
+  if (!TWO_D.includes(symbology)) {
+    findDuplicateGroups(list).forEach(({ rows }) => {
+      rows.forEach((r) => dupSize.set(r, rows.length))
+    })
+  }
 
   const blocked = []
   const warned = []

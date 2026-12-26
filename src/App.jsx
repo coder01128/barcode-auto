@@ -15,7 +15,8 @@ import { SHEET_PRESETS, sheetProblem, sheetsNeeded, stickersPerSheet } from './u
 import { findDuplicateGroups, validateBarcodeData } from './utils/barcodeValidator'
 import { generateAllBarcodes } from './utils/barcodeGenerator'
 import { detectBarcodeColumn } from './utils/detectBarcodeColumn'
-import { BARCODE_TYPES, IN_STORE_PREFIX, barcodeTypeName } from './utils/barcodeUtils'
+import { BARCODE_TYPES, IN_STORE_PREFIX, barcodeTypeName, isTwoD } from './utils/barcodeUtils'
+import { DEFAULT_DOMAIN, detectDayFirst, detectGs1Columns, isInStoreGtin, linearForGtin, normalizeGtin } from './utils/gs1'
 import { generateLayouts, LAYOUT_IDS } from './utils/layoutEngine'
 import { downloadXlsx, loadSample, readFile } from './utils/loadSpreadsheet'
 import {
@@ -31,6 +32,8 @@ const DIM_SAVE_KEY = 'barcodeAuto_dimensions'
 const LAYOUT_SAVE_KEY = 'barcodeAuto_layout'
 // Remembered barcode type for each path: { generate: 'ean13', existing: 'upca' }
 const FORMAT_SAVE_KEY = 'barcodeAuto_format'
+// 2D codes: { domain, dual } remembered between visits. Column choices come from each file.
+const GS1_SAVE_KEY = 'barcodeAuto_gs1'
 
 const SAMPLES = {
   need: { file: 'sample-need-barcodes.csv', path: 'needs barcodes' },
@@ -66,6 +69,12 @@ function initialLayoutId() {
   return LAYOUT_IDS.includes(saved) ? saved : 'price-tag'
 }
 
+/** "EAN-13": the 1D barcode printed next to a 2D code, from the first good GTIN. */
+function dualName(rows, col) {
+  const first = rows.map((r) => normalizeGtin(r[col])).find((g) => g.gtin)
+  return barcodeTypeName(first ? linearForGtin(first.gtin).type : 'ean13')
+}
+
 /** Normal / Bold / Large as the engine's two switches */
 const toColumnStyles = (styles) => Object.fromEntries(
   Object.entries(styles).map(([col, v]) => [col, { isBold: v !== 'normal', isLarge: v === 'large' }]),
@@ -84,6 +93,11 @@ export default function App() {
   const [excludedRows, setExcludedRows] = useState([])
   const [barcodeFixes, setBarcodeFixes] = useState({})
   const [gate, setGate] = useState(null)
+  // 2D codes: { lot, expiry, bestBefore, serial } columns, dayFirst, domain, dual
+  const [gs1, setGs1] = useState(() => {
+    const saved = readJson(GS1_SAVE_KEY) ?? {}
+    return { dayFirst: true, domain: saved.domain || DEFAULT_DOMAIN, dual: saved.dual !== false }
+  })
 
   const [selected, setSelected] = useState([])
   // true once the fields were dragged into an order: every layout then follows `selected`
@@ -173,6 +187,12 @@ export default function App() {
     const savedStyles = sameFile
       ? Object.fromEntries(Object.entries(savedCols.styles ?? {}).filter(([c]) => fields.includes(c)))
       : {}
+
+    // 2D codes: batch, dates and serial number columns, and how dates are written
+    const gs1Cols = detectGs1Columns(headers, existing ? [existing] : [])
+    const dateValues = [gs1Cols.expiry, gs1Cols.bestBefore].filter(Boolean).flatMap((c) => rows.map((r) => r[c]))
+    const dayFirst = detectDayFirst(dateValues)
+    setGs1((g) => ({ ...g, ...gs1Cols, dayFirst: dayFirst ?? true, dayFirstSettled: dayFirst !== null }))
 
     setData(parsed)
     setSelected([...new Set(fields)])
@@ -311,8 +331,9 @@ export default function App() {
       rows: printRows,
       roles,
       fieldOrder: customOrder ? fields : undefined,
+      gs1: isTwoD(bc.format) ? gs1 : undefined,
     })
-  }, [job, bc, fields, columnStyles, engineDims, printRows, roles, customOrder])
+  }, [job, bc, fields, columnStyles, engineDims, printRows, roles, customOrder, gs1])
 
   const chosenLayout = layouts.find((l) => l.id === layoutId)
   // Everywhere but the Layout step, fall back to a layout that fits
@@ -377,6 +398,25 @@ export default function App() {
     if (savedFormats[bc.mode]) rememberFormat(bc.mode, format)
     applyConfig({ ...bc, format, guessed: false }, data.rows)
   }, [bc, data, savedFormats, rememberFormat, applyConfig])
+
+  /** Change part of the 2D code setup. The web address and dual marking are remembered. */
+  const changeGs1 = useCallback((part) => {
+    setGs1((g) => {
+      const next = { ...g, ...part }
+      writeJson(GS1_SAVE_KEY, { domain: next.domain, dual: next.dual })
+      return next
+    })
+    setSaved(false)
+  }, [])
+
+  // In-store numbers (prefix 2) among the GTINs: they work on the shop's own tills only
+  const inStoreCount = useMemo(() => {
+    if (!job || !bc || !isTwoD(bc.format)) return 0
+    return job.rows.filter((r) => {
+      const g = normalizeGtin(r[job.barcodeCol])
+      return g.gtin && isInStoreGtin(g.gtin)
+    }).length
+  }, [job, bc])
 
   const typePicker = bc && {
     value: bc.format,
@@ -491,7 +531,9 @@ export default function App() {
     if (!job || !activeLayout) return []
     const madeFrom = bc.mode === 'generate'
       ? (IN_STORE_PREFIX[bc.format] ? `${barcodeTypeName(bc.format)}, in-store` : `${barcodeTypeName(bc.format)}, made from ${columnLabel(bc.sourceCol)}`)
-      : `${barcodeTypeName(bc.format)}, from your file`
+      : isTwoD(bc.format)
+        ? `${barcodeTypeName(bc.format)}${gs1.dual ? ` + ${dualName(job.rows, job.barcodeCol)}` : ''}, from your file`
+        : `${barcodeTypeName(bc.format)}, from your file`
     return [
       { label: 'Fields', value: activeLayout.fields.length ? activeLayout.fields.map((f) => columnLabel(f.column)).join(', ') : 'Barcode only', step: STEP.fields },
       {
@@ -505,7 +547,7 @@ export default function App() {
       { label: 'Barcode', value: madeFrom, step: STEP.barcodes },
       { label: 'Copies', value: qtyCol && useQty ? `One per unit (${columnLabel(qtyCol)})` : 'One per product', step: STEP.fields },
     ]
-  }, [job, bc, sheet, dimensions, activeLayout, qtyCol, useQty])
+  }, [job, bc, gs1, sheet, dimensions, activeLayout, qtyCol, useQty])
 
   // ------------------------------------------------------------ render
 
@@ -577,6 +619,10 @@ export default function App() {
             onChangeSize={() => goTo(STEP.size)}
             barcode={bc}
             typePicker={typePicker}
+            gs1={gs1}
+            onGs1={changeGs1}
+            gtinRows={job.rows}
+            inStoreCount={inStoreCount}
             barcodeHeaders={data.headers}
             onChangeBarcode={(cfg) => applyConfig(cfg, data.rows, { next: cfg.mode === 'generate' ? STEP.barcodes : undefined })}
             onBack={() => goTo(STEP.barcodes)}

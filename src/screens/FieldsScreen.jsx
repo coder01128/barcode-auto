@@ -5,6 +5,8 @@ import { LabelImage, LiveDot, Pager, Stage, StageProblem } from '../components/L
 import BarcodeChangeModal from '../components/BarcodeChangeModal'
 import { Button, Card, Segmented, TextButton, Toggle } from '../components/ui'
 import BarcodeTypePicker from '../components/BarcodeTypePicker'
+import Gs1Panel from '../components/Gs1Panel'
+import { isTwoD } from '../utils/barcodeUtils'
 import { columnLabel } from '../utils/fieldRoles'
 import { fitMessage } from '../utils/fitMessage'
 
@@ -139,6 +141,7 @@ export default function FieldsScreen({
   qtyCol, useQty, onUseQty, rowCount, totalLabels,
   layout, rows, onChangeSize, onBack, onContinue,
   barcode, typePicker, barcodeHeaders, onChangeBarcode,
+  gs1, onGs1, gtinRows, inStoreCount,
 }) {
   const [index, setIndex] = useState(0)
   const [changing, setChanging] = useState(false)
@@ -164,6 +167,18 @@ export default function FieldsScreen({
                   {' '}<TextButton onClick={() => setChanging(true)}>Change column</TextButton>
                 </p>
                 <BarcodeTypePicker mode="existing" columns="grid-cols-1 sm:grid-cols-2" {...typePicker} />
+                {isTwoD(barcode.format) && (
+                  <Gs1Panel
+                    format={barcode.format}
+                    gs1={gs1}
+                    onGs1={onGs1}
+                    headers={barcodeHeaders}
+                    barcodeCol={barcodeCol}
+                    rows={gtinRows}
+                    inStoreCount={inStoreCount}
+                    layout={layout}
+                  />
+                )}
               </section>
   )
 
@@ -190,7 +205,14 @@ export default function FieldsScreen({
                 </div>
               )}
             >
-              {problem ? <StageProblem>{problem}</StageProblem> : row && <LabelImage layout={layout} row={row} maxWidth={440} maxHeight={380} />}
+              {problem ? (
+                <div className="flex flex-col items-center gap-3">
+                  <StageProblem>{problem}</StageProblem>
+                  {layout.dualTooNarrow && (
+                    <Button variant="secondary" onClick={() => onGs1({ dual: false })}>Print the 2D code only</Button>
+                  )}
+                </div>
+              ) : row && <LabelImage layout={layout} row={row} maxWidth={440} maxHeight={380} />}
             </Stage>
           </div>
 
