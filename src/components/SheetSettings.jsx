@@ -1,12 +1,12 @@
 import { A4, SHEET_PRESETS, centredMargins, sheetProblem, stickerPosition, stickersPerSheet } from '../utils/labelSheet'
 
-const CARD = 'bg-white dark:bg-neutral-800 rounded-lg shadow-sm border border-neutral-200 dark:border-neutral-700 p-4'
-const INPUT = 'w-full p-2 border rounded-lg text-sm dark:bg-neutral-700 dark:border-neutral-600 dark:text-neutral-200'
+const CARD = 'rounded-2xl border border-line bg-surface p-5'
+const INPUT = 'w-full h-11 rounded-xl border border-line-strong bg-bg px-3 text-[15px] text-ink tabular hover:border-accent focus:border-accent outline-none transition-colors'
 const MAX_DRAWN = 500
 
 function NumberField({ label, value, onChange, step = 0.1, min = 0 }) {
   return (
-    <label className="block text-sm font-medium dark:text-neutral-200">
+    <label className="block text-sm font-medium text-ink">
       <span className="block mb-1">{label}</span>
       <input type="number" min={min} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} className={INPUT} />
     </label>
@@ -24,7 +24,7 @@ export default function SheetSettings({ label, sheet, onChange }) {
   return (
     <>
       <div className={CARD}>
-        <h3 className="font-semibold mb-3 text-sm text-neutral-600 dark:text-neutral-400">Common A4 sheets</h3>
+        <h3 className="font-semibold mb-3 text-sm text-ink-2">Common A4 sheets</h3>
         <div className="flex flex-wrap gap-2">
           {SHEET_PRESETS.map((p) => {
             const selected = p.label.width === label.width && p.label.height === label.height
@@ -34,8 +34,8 @@ export default function SheetSettings({ label, sheet, onChange }) {
                 key={`${p.label.width}x${p.label.height}`}
                 onClick={() => onChange(p.label, { ...p.sheet, startAt: 1 })}
                 aria-pressed={selected}
-                className={`px-3 py-1.5 text-sm border-2 border-[#FFD700] rounded-lg font-medium transition-all duration-200 active:scale-[0.95] ${
-                  selected ? 'bg-[#FFD700] text-[#2D2D2D]' : 'hover:bg-[#FFD700]/20 dark:text-neutral-200'
+                className={`px-3 py-1.5 text-sm border-2 border-accent rounded-xl font-medium transition-all duration-200 active:scale-[0.95] ${
+                  selected ? 'bg-accent text-on-accent' : 'text-ink hover:bg-accent-soft'
                 }`}
               >
                 {stickersPerSheet(p.sheet)} per sheet ({p.label.width} × {p.label.height}mm)
@@ -43,13 +43,13 @@ export default function SheetSettings({ label, sheet, onChange }) {
             )
           })}
         </div>
-        <p className="mt-3 text-[13px] text-neutral-600 dark:text-neutral-300">
+        <p className="mt-3 text-[13px] text-ink-2">
           Check these against the measurements on your pack. Brands can differ slightly.
         </p>
       </div>
 
       <div className={CARD}>
-        <h3 className="font-semibold mb-4 dark:text-[#E8E8E8]">Sheet measurements (mm)</h3>
+        <h3 className="font-semibold mb-4 text-ink">Sheet measurements (mm)</h3>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
           <NumberField label="Sticker width" value={label.width} onChange={(width) => setLabel({ width })} />
           <NumberField label="Sticker height" value={label.height} onChange={(height) => setLabel({ height })} />
@@ -62,7 +62,7 @@ export default function SheetSettings({ label, sheet, onChange }) {
         </div>
         <button
           onClick={() => setSheet(centredMargins(label, sheet))}
-          className="mt-4 px-3 py-1.5 text-sm font-semibold rounded-lg border-2 border-[#FFD700] hover:bg-[#FFD700]/20 dark:text-neutral-200 transition-all duration-200 active:scale-[0.97]"
+          className="mt-4 px-3 py-1.5 text-sm font-semibold rounded-xl border-2 border-accent text-ink hover:bg-accent-soft transition-all duration-200 active:scale-[0.97]"
         >
           Centre stickers on the page
         </button>
@@ -75,15 +75,15 @@ export default function SheetSettings({ label, sheet, onChange }) {
       )}
 
       <div className={CARD}>
-        <h3 className="font-semibold mb-1 dark:text-[#E8E8E8]">Using a part-used sheet?</h3>
-        <p className="mb-3 text-sm text-neutral-600 dark:text-neutral-300">
+        <h3 className="font-semibold mb-1 text-ink">Using a part-used sheet?</h3>
+        <p className="mb-3 text-sm text-ink-2">
           Click the first unused sticker, or type its number. Count left to right, then down.
         </p>
         <div className="max-w-[180px] mb-4">
           <NumberField label="Start at sticker" step={1} min={1} value={sheet.startAt} onChange={(startAt) => setSheet({ startAt })} />
         </div>
         {canDraw && (
-          <svg viewBox={`0 0 ${A4.width} ${A4.height}`} className="block mx-auto w-full max-w-[320px] bg-white border" role="img" aria-label={`A4 sheet with ${total} stickers, starting at sticker ${sheet.startAt}`}>
+          <svg viewBox={`0 0 ${A4.width} ${A4.height}`} className="block mx-auto w-full max-w-[320px] bg-white border border-line rounded" role="img" aria-label={`A4 sheet with ${total} stickers, starting at sticker ${sheet.startAt}`}>
             {Array.from({ length: total }, (_, slot) => {
               const { x, y } = stickerPosition(label, sheet, slot)
               const used = slot + 1 < sheet.startAt
@@ -104,7 +104,7 @@ export default function SheetSettings({ label, sheet, onChange }) {
             })}
           </svg>
         )}
-        <p className="mt-3 text-[13px] text-center text-neutral-600 dark:text-neutral-300">Yellow stickers will be used. Grey ones are skipped.</p>
+        <p className="mt-3 text-[13px] text-center text-ink-2">Yellow stickers will be used. Grey ones are skipped.</p>
       </div>
     </>
   )

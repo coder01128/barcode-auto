@@ -2,41 +2,141 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-@theme {
-  --color-primary: #2D2D2D;
-  --color-primary-dark: #1A1A1A;
-  --color-primary-light: #404040;
-  --color-accent: #E87A2D;
-  --color-bg: #FAFAFA;
-  --font-heading: 'Inter', system-ui, sans-serif;
-  --font-body: 'Inter', system-ui, sans-serif;
-  --font-sans: 'Inter', system-ui, sans-serif;
+/* Design tokens. Every colour in the UI comes from these, so light and dark
+   stay in step. Text tokens are all at least 4.5:1 on bg, surface and surface-2. */
+@theme inline {
+  --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Nothing in the app is smaller than 13px */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.25rem;
+
+  --color-bg: var(--ba-bg);
+  --color-surface: var(--ba-surface);
+  --color-surface-2: var(--ba-surface-2);
+  --color-line: var(--ba-line);
+  --color-line-strong: var(--ba-line-strong);
+  --color-ink: var(--ba-ink);
+  --color-ink-2: var(--ba-ink-2);
+  --color-ink-3: var(--ba-ink-3);
+  --color-accent: #FFD700;
+  --color-accent-hover: #FFE44D;
+  --color-on-accent: #111111;
+  --color-accent-ink: var(--ba-accent-ink);
+  --color-accent-soft: var(--ba-accent-soft);
+  --color-accent-line: var(--ba-accent-line);
+  --color-ok: var(--ba-ok);
+  --color-ok-soft: var(--ba-ok-soft);
+  --color-danger: var(--ba-danger);
 }
 
 :root {
-  --color-accent-text: #B05E1A;
-  --color-danger-text: #C62828;
+  --ba-bg: #F6F6F4;
+  --ba-surface: #FFFFFF;
+  --ba-surface-2: #EFEFEC;
+  --ba-line: #E2E2DE;
+  --ba-line-strong: #B9B9B3;
+  --ba-ink: #141414;
+  --ba-ink-2: #3F3F44;
+  --ba-ink-3: #5C5C63;
+  --ba-accent-ink: #725900;
+  --ba-accent-soft: #FFF8D1;
+  --ba-accent-line: #D9B700;
+  --ba-ok: #13703A;
+  --ba-ok-soft: #DCF3E5;
+  --ba-danger: #B42318;
+  --ba-dot: rgba(0, 0, 0, 0.09);
+  --ba-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 8px 24px rgba(0, 0, 0, 0.06);
+
+  /* Used by the validation and duplicate gates */
+  --color-accent-text: var(--ba-accent-ink);
+  --color-danger-text: var(--ba-danger);
+  color-scheme: light;
 }
+
 .dark {
-  --color-accent-text: #E87A2D;
-  --color-danger-text: #F87171;
+  --ba-bg: #0A0A0B;
+  --ba-surface: #121214;
+  --ba-surface-2: #1B1B1E;
+  --ba-line: #26262A;
+  --ba-line-strong: #3D3D44;
+  --ba-ink: #F4F4F5;
+  --ba-ink-2: #BDBDC4;
+  --ba-ink-3: #A2A2AA;
+  --ba-accent-ink: #FFD700;
+  --ba-accent-soft: #1D1A08;
+  --ba-accent-line: #8A7400;
+  --ba-ok: #34D399;
+  --ba-ok-soft: #0F2A20;
+  --ba-danger: #F87171;
+  --ba-dot: rgba(255, 255, 255, 0.07);
+  --ba-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.45);
+  color-scheme: dark;
 }
 
-body {
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  color: #2D2D2D;
+@layer base {
+  *, ::before, ::after {
+    border-color: var(--ba-line);
+  }
+
+  html, body {
+    background: var(--ba-bg);
+    color: var(--ba-ink);
+  }
+
+  body {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+  }
+
+  /* Everything clickable looks clickable */
+  button:not(:disabled), [role="button"], a[href], label[for], select, summary, input[type="checkbox"], input[type="radio"] {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  :focus-visible {
+    outline: 2px solid #FFD700;
+    outline-offset: 2px;
+  }
+
+  input[type="number"] {
+    -moz-appearance: textfield;
+  }
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
 }
 
-.dark body, .dark {
-  color: #E8E8E8;
+@layer components {
+  .dot-grid {
+    background-image: radial-gradient(var(--ba-dot) 1px, transparent 1.2px);
+    background-size: 16px 16px;
+  }
+
+  .shadow-card {
+    box-shadow: var(--ba-shadow);
+  }
+
+  .gap-stripes {
+    background: repeating-linear-gradient(-45deg, rgba(255, 215, 0, 0.28) 0 4px, transparent 4px 9px);
+  }
+
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
 }
 
-.border, .border-r, .border-l, .border-t, .border-b {
-  border-color: #E0E0E0;
-}
-
-.dark .border, .dark .border-r, .dark .border-l, .dark .border-t, .dark .border-b {
-  border-color: #333333;
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }

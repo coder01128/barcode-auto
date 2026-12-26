@@ -7,7 +7,7 @@ export default function UsageLimiter({ jobLabels, remaining }) {
   if (jobLabels <= remaining) return null
 
   return (
-    <div role="alert" className="rounded-lg border-2 border-[#FFD700] bg-[#FFD700]/10 p-4 text-sm text-neutral-800 dark:text-neutral-100">
+    <div role="alert" className="rounded-lg border-2 border-[#FFD700] bg-accent-soft p-4 text-sm text-ink">
       {remaining === 0 ? (
         <p className="text-base font-bold">
           You&apos;ve used your {FREE_LIMIT} free labels. Unlimited labels coming soon.
