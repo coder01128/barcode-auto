@@ -3,7 +3,8 @@ import { layoutLabel } from './layoutEngine'
 import { renderBarcode } from './barcodeRender'
 import { A4, stickerPosition, stickersPerSheet } from './labelSheet'
 
-function copiesOf(row, qtyCol, useQty) {
+/** Labels printed for one row. */
+export function copiesOf(row, qtyCol, useQty) {
   return qtyCol && useQty ? Math.max(0, parseInt(row[qtyCol], 10) || 1) : 1
 }
 

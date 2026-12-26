@@ -21,7 +21,7 @@ export function generateBarcodeValue(sku, format, usedCodes) {
 
   if (format === 'code128') return str
   if (format === 'code39') {
-    const cleaned = str.toUpperCase().replace(/[^A-Z0-9\-\.\$\/%\+\s]/g, '')
+    const cleaned = str.toUpperCase().replace(/[^A-Z0-9\-.$/%+\s]/g, '')
     return cleaned || str.slice(0, 10).toUpperCase()
   }
 

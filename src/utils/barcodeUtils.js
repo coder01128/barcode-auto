@@ -16,3 +16,14 @@ export function suggestBarcodeFormat(digitCount) {
   if (digitCount === 12) return 'upca'
   return 'code128'
 }
+
+export const barcodeTypeName = (id) => BARCODE_TYPES.find((t) => t.id === id)?.name ?? id
+
+/** Made barcodes in these types use a number range set aside for in-store use */
+export const IN_STORE_PREFIX = { ean13: 'in-store prefix 20', upca: 'in-store prefix 2' }
+
+/** "EAN-13 · in-store prefix 20" */
+export function barcodeSummary(mode, format) {
+  if (mode === 'generate' && IN_STORE_PREFIX[format]) return `${barcodeTypeName(format)} · ${IN_STORE_PREFIX[format]}`
+  return barcodeTypeName(format)
+}
