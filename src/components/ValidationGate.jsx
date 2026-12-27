@@ -81,12 +81,12 @@ export default function ValidationGate({ result, symbology, onProceed, onCancel 
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-      <div className="bg-white dark:bg-neutral-800 rounded-xl shadow-2xl w-full max-w-3xl max-h-[85vh] flex flex-col border border-neutral-200 dark:border-neutral-700">
+    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-surface rounded-xl shadow-2xl w-full max-w-3xl max-h-[85vh] flex flex-col border border-line">
 
         {/* Header */}
-        <div className="px-6 py-4 border-b border-neutral-200 dark:border-neutral-700 shrink-0">
-          <h2 className="text-xl font-bold text-primary dark:text-[#E8E8E8]">
+        <div className="px-6 py-4 border-b border-line shrink-0">
+          <h2 className="text-xl font-bold text-ink">
             We found {issueCount} issue{issueCount === 1 ? '' : 's'} in your data
           </h2>
           <p className="text-sm text-neutral-600 dark:text-neutral-300 mt-1">
@@ -173,8 +173,8 @@ export default function ValidationGate({ result, symbology, onProceed, onCancel 
                         isExcluded
                           ? 'border-neutral-300 dark:border-neutral-600 bg-neutral-50 dark:bg-neutral-900/40 opacity-70'
                           : choice
-                            ? 'border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800'
-                            : 'border-accent bg-orange-50 dark:bg-orange-900/20'
+                            ? 'border-neutral-300 dark:border-neutral-600 bg-surface'
+                            : 'border-accent bg-accent-soft'
                       }`}
                     >
                       <div className="text-[13px] font-semibold text-neutral-600 dark:text-neutral-300 mb-1">
@@ -211,8 +211,8 @@ export default function ValidationGate({ result, symbology, onProceed, onCancel 
                               fix === undefined
                                 ? 'border-neutral-300 dark:border-neutral-600 text-neutral-500 dark:text-neutral-400 cursor-not-allowed'
                                 : choice === 'fix'
-                                  ? 'bg-accent text-white border-accent'
-                                  : 'border-accent text-[var(--color-accent-text)] hover:bg-accent/10 dark:hover:bg-accent/20'
+                                  ? 'bg-accent text-on-accent border-accent'
+                                  : 'border-accent text-[var(--color-accent-text)] hover:bg-accent-soft'
                             }`}
                           >
                             {choice === 'fix' ? '✓ Applying fix' : 'Accept fix'}
@@ -221,7 +221,7 @@ export default function ValidationGate({ result, symbology, onProceed, onCancel 
                             onClick={() => decide(row, 'keep')}
                             className={`px-3 py-1.5 text-[13px] font-semibold rounded-lg border transition-all duration-200 active:scale-[0.97] ${
                               choice === 'keep'
-                                ? 'bg-primary text-white border-primary dark:bg-neutral-600 dark:border-neutral-500'
+                                ? 'bg-ink text-bg border-ink'
                                 : 'border-neutral-400 dark:border-neutral-500 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700'
                             }`}
                           >
@@ -238,7 +238,7 @@ export default function ValidationGate({ result, symbology, onProceed, onCancel 
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-700 shrink-0 flex items-center gap-3 flex-wrap">
+        <div className="px-6 py-4 border-t border-line shrink-0 flex items-center gap-3 flex-wrap">
           <div className="text-[13px] text-neutral-600 dark:text-neutral-300">
             {excluded.size > 0
               ? `${excluded.size} row${excluded.size === 1 ? '' : 's'} excluded`
@@ -257,12 +257,12 @@ export default function ValidationGate({ result, symbology, onProceed, onCancel 
               onClick={onCancel}
               className="px-4 py-2 text-sm border border-neutral-300 dark:border-neutral-600 rounded-lg font-medium hover:bg-neutral-50 dark:hover:bg-neutral-700 dark:text-neutral-200 transition-all duration-200 active:scale-[0.97]"
             >
-              Back to columns
+              Cancel
             </button>
             {fixableCount > 0 && (
               <button
                 onClick={fixAllWarnings}
-                className="px-4 py-2 text-sm font-semibold rounded-lg border border-accent bg-white dark:bg-[#1C1C1C] text-[var(--color-accent-text)] hover:bg-accent/10 dark:hover:bg-accent/20 transition-all duration-200 active:scale-[0.97]"
+                className="px-4 py-2 text-sm font-semibold rounded-lg border border-accent bg-surface text-[var(--color-accent-text)] hover:bg-accent-soft transition-all duration-200 active:scale-[0.97]"
               >
                 Fix all warnings ({fixableCount})
               </button>
@@ -272,8 +272,8 @@ export default function ValidationGate({ result, symbology, onProceed, onCancel 
               disabled={!canProceed}
               className={`px-6 py-2 text-sm rounded-lg font-semibold transition-all duration-200 ${
                 canProceed
-                  ? 'bg-accent text-white hover:bg-[#d96c1e] hover:shadow-md active:scale-[0.97]'
-                  : 'bg-neutral-300 dark:bg-neutral-600 text-neutral-500 dark:text-neutral-400 cursor-not-allowed'
+                  ? 'bg-accent text-on-accent hover:bg-accent-hover hover:shadow-md active:scale-[0.97]'
+                  : 'bg-surface-2 text-ink-3 cursor-not-allowed'
               }`}
             >
               Proceed

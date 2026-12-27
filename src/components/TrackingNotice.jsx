@@ -12,18 +12,17 @@ export default function TrackingNotice() {
   }
 
   return (
-    <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2 text-[13px] leading-relaxed text-center text-neutral-600 dark:text-neutral-300">
-      <span>
-        {off
-          ? 'Usage tracking is off in this browser.'
-          : 'This site logs which steps get used and rough totals, such as the number of labels. It never sends your file, its name or its contents. No cookies.'}
-      </span>
+    <p className="text-[13px] sm:text-sm leading-relaxed text-center text-ink-2">
+      {off
+        ? 'Step counting is off in this browser. '
+        : 'Anonymous step counts only, never your file, its name or its contents. No cookies. '}
       <button
+        type="button"
         onClick={handleToggle}
-        className="px-3 py-1 rounded-lg border-2 border-[#FFD700] font-semibold text-[#7A6200] dark:text-[#FFD700] hover:bg-[#FFD700] hover:text-[#2D2D2D] dark:hover:text-[#2D2D2D] transition-all duration-200 active:scale-[0.97]"
+        className="ml-1 font-semibold text-ink underline underline-offset-4 decoration-line-strong hover:decoration-accent hover:text-accent-ink transition-colors rounded"
       >
         {off ? 'Turn on' : 'Turn off'}
       </button>
-    </div>
+    </p>
   )
 }

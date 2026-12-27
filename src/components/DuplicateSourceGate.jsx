@@ -38,12 +38,12 @@ export default function DuplicateSourceGate({ groups, column, onProceed, onCance
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-      <div className="bg-white dark:bg-neutral-800 rounded-xl shadow-2xl w-full max-w-3xl max-h-[85vh] flex flex-col border border-neutral-200 dark:border-neutral-700">
+    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-surface rounded-xl shadow-2xl w-full max-w-3xl max-h-[85vh] flex flex-col border border-line">
 
         {/* Header */}
-        <div className="px-6 py-4 border-b border-neutral-200 dark:border-neutral-700 shrink-0">
-          <h2 className="text-xl font-bold text-primary dark:text-[#E8E8E8]">
+        <div className="px-6 py-4 border-b border-line shrink-0">
+          <h2 className="text-xl font-bold text-ink">
             {affectedRows} rows share a value in "{column}"
           </h2>
           <p className="text-sm text-neutral-600 dark:text-neutral-300 mt-1">
@@ -94,8 +94,8 @@ export default function DuplicateSourceGate({ groups, column, onProceed, onCance
                         key={row}
                         className={`flex items-center justify-between gap-3 rounded-md border px-3 py-1.5 ${
                           isExcluded
-                            ? 'border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 opacity-70'
-                            : 'border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800'
+                            ? 'border-neutral-300 dark:border-neutral-600 bg-surface opacity-70'
+                            : 'border-neutral-300 dark:border-neutral-600 bg-surface'
                         }`}
                       >
                         <span className="text-[13px] font-semibold text-neutral-600 dark:text-neutral-300">
@@ -129,7 +129,7 @@ export default function DuplicateSourceGate({ groups, column, onProceed, onCance
               type="checkbox"
               checked={keepAll}
               onChange={(e) => setKeepAll(e.target.checked)}
-              className="mt-0.5 accent-[#E87A2D]"
+              className="mt-0.5 accent-[#FFD700]"
             />
             <span className="text-[13px] text-neutral-700 dark:text-neutral-200">
               <span className="font-semibold">Keep all — I want duplicate barcodes.</span>{' '}
@@ -140,7 +140,7 @@ export default function DuplicateSourceGate({ groups, column, onProceed, onCance
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-700 shrink-0 flex items-center gap-3 flex-wrap">
+        <div className="px-6 py-4 border-t border-line shrink-0 flex items-center gap-3 flex-wrap">
           <div className="text-[13px] text-neutral-600 dark:text-neutral-300">
             {keepAll
               ? 'Keeping every row, duplicates included'
@@ -166,8 +166,8 @@ export default function DuplicateSourceGate({ groups, column, onProceed, onCance
               disabled={!canProceed}
               className={`px-6 py-2 text-sm rounded-lg font-semibold transition-all duration-200 ${
                 canProceed
-                  ? 'bg-accent text-white hover:bg-[#d96c1e] hover:shadow-md active:scale-[0.97]'
-                  : 'bg-neutral-300 dark:bg-neutral-600 text-neutral-500 dark:text-neutral-400 cursor-not-allowed'
+                  ? 'bg-accent text-on-accent hover:bg-accent-hover hover:shadow-md active:scale-[0.97]'
+                  : 'bg-surface-2 text-ink-3 cursor-not-allowed'
               }`}
             >
               Proceed
